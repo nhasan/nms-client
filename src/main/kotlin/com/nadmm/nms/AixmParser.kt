@@ -1,0 +1,137 @@
+package com.nadmm.nms
+
+import org.slf4j.LoggerFactory
+import java.io.InputStream
+import javax.xml.stream.XMLInputFactory
+import javax.xml.stream.XMLStreamConstants
+import javax.xml.stream.XMLStreamReader
+
+/**
+ * Reads NOTAMs from AIXM 5.1, as the NMS full load gives them: a feature
+ * collection, perhaps in a SOAP envelope, of `AIXMBasicMessage`s, each one
+ * NOTAM. It streams, holding one NOTAM at a time, as a full load has tens of
+ * thousands.
+ *
+ * In each message it reads the `event:Event`: its valid time, the
+ * `event:NOTAM` under its `event:textNOTAM`, and the FAA's `fnse:EventExtension`
+ * for the classification, accountability, ICAO location and cross-over NOTAM.
+ */
+class AixmParser {
+    private val log = LoggerFactory.getLogger(AixmParser::class.java)
+    private val factory = XMLInputFactory.newFactory().apply {
+        // No DTDs or external entities from the network
+        setProperty(XMLInputFactory.SUPPORT_DTD, false)
+        setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false)
+        setProperty(XMLInputFactory.IS_COALESCING, true)
+    }
+
+    /** Calls [onNotam] for each NOTAM in [input]; returns how many messages it couldn't read. */
+    fun parse(input: InputStream, onNotam: (Notam) -> Unit): Int {
+        val reader = factory.createXMLStreamReader(input)
+        var skipped = 0
+        try {
+            while (reader.hasNext()) {
+                if (reader.next() == XMLStreamConstants.START_ELEMENT && reader.localName == "AIXMBasicMessage") {
+                    val id = reader.getAttributeValue(GML, "id")
+                    val notam = readMessage(reader, id)
+                    if (notam != null) onNotam(notam) else skipped++
+                }
+            }
+        } finally {
+            reader.close()
+        }
+        return skipped
+    }
+
+    /** Reads the message [reader] is at the start of, to its end. */
+    private fun readMessage(reader: XMLStreamReader, id: String?): Notam? {
+        val fields = HashMap<String, String>()
+        val endIndeterminate = arrayOf<String?>(null)
+        // The names of the open elements within the message, innermost last
+        val path = ArrayList<String>()
+        while (reader.hasNext()) {
+            when (reader.next()) {
+                XMLStreamConstants.START_ELEMENT -> {
+                    val name = reader.localName
+                    val parent = path.lastOrNull()
+                    path.add(name)
+                    val key = keyFor(name, parent, path) ?: continue
+                    if (key == "end") endIndeterminate[0] = reader.getAttributeValue(null, "indeterminatePosition")
+                    if (reader.getAttributeValue(XSI, "nil") == "true") continue
+                    val text = reader.elementText.trim()
+                    // getElementText moved past the end tag
+                    path.removeAt(path.size - 1)
+                    // The first of each, as fns-client took the first time slice
+                    if (text.isNotEmpty()) fields.putIfAbsent(key, text)
+                }
+                XMLStreamConstants.END_ELEMENT -> {
+                    if (path.isEmpty()) break
+                    path.removeAt(path.size - 1)
+                }
+            }
+        }
+        val fnsId = Notam.fnsIdOf(id)
+        if (fnsId == null || !fields.containsKey("text")) {
+            log.warn("Skipping AIXM message {}: no NOTAM ID or text", id)
+            return null
+        }
+        return toNotam(fnsId, fields, endIndeterminate[0])
+    }
+
+    /** The field an element holds, from its name and where it is, or null for one not needed. */
+    private fun keyFor(name: String, parent: String?, path: List<String>): String? = when (parent) {
+        "NOTAM" -> if (name in NOTAM_FIELDS) name else null
+        "EventExtension" -> if (name in EXTENSION_FIELDS) name else null
+        "TimePeriod" -> if ("EventTimeSlice" in path && "validTime" in path) {
+            when (name) {
+                "beginPosition" -> "begin"
+                "endPosition" -> "end"
+                else -> null
+            }
+        } else null
+        else -> null
+    }
+
+    private fun toNotam(fnsId: Long, f: Map<String, String>, endIndeterminate: String?): Notam {
+        val issued = Times.instant(f["issued"])
+        val (begin, _) = Times.parse(f["begin"] ?: f["effectiveStart"])
+        val (end, endEstimated) = Times.parse(f["end"] ?: f["effectiveEnd"])
+        val classification = f["classification"]
+        return Notam(
+            fnsId = fnsId,
+            issued = issued,
+            updated = Times.instant(f["lastUpdated"]),
+            validFrom = begin,
+            validTo = end,
+            // As fns-client: only a given end can be an estimate
+            validToEstimated = end != null && (endEstimated || endIndeterminate == "unknown"),
+            classification = classification,
+            location = f["location"],
+            accountability = f["accountId"],
+            text = f["text"],
+            notamId = Notam.formatNotamId(classification, f["series"], f["number"], f["year"], issued),
+            xoverNotamId = f["xovernotamID"],
+            xoverAccountability = f["xoveraccountID"],
+            icaoLocation = f["icaoLocation"],
+            status = statusOf(f["type"]),
+        )
+    }
+
+    companion object {
+        private const val GML = "http://www.opengis.net/gml/3.2"
+        private const val XSI = "http://www.w3.org/2001/XMLSchema-instance"
+
+        private val NOTAM_FIELDS = setOf(
+            "series", "number", "year", "type", "issued", "location",
+            "effectiveStart", "effectiveEnd", "text",
+        )
+        private val EXTENSION_FIELDS = setOf(
+            "classification", "accountId", "lastUpdated", "icaoLocation",
+            "xovernotamID", "xoveraccountID",
+        )
+
+        /** A cancelling NOTAM (type C) is no NOTAM to show itself. */
+        fun statusOf(type: String?) =
+            if (type?.trim().equals("C", ignoreCase = true)) Notam.Status.CANCELLED else Notam.Status.ACTIVE
+    }
+}

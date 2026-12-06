@@ -1,0 +1,258 @@
+package com.nadmm.nms
+
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import io.zonky.test.db.postgres.embedded.EmbeddedPostgres
+import java.io.ByteArrayOutputStream
+import java.net.InetSocketAddress
+import java.net.URLDecoder
+import java.sql.Connection
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.Base64
+import java.util.zip.GZIPOutputStream
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFails
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The whole sync, against a fake NMS and a real Postgres. */
+class SyncTest {
+    /** A clock the test moves on. */
+    private class TestClock(var now: Instant) : Clock() {
+        override fun instant() = now
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+        override fun withZone(zone: ZoneId?) = this
+    }
+
+    /** A stand-in for NMS, serving what the test sets and noting what it's asked. */
+    private class FakeNms {
+        var fullLoad: ByteArray = ByteArray(0)
+        var changes: String = """{"status":"Success","data":{"geojson":[]}}"""
+        var rejectNextData = false
+        var tokensIssued = 0
+        var fullLoads = 0
+        val changeQueries = ArrayList<String>()
+        var downloadSawAuthorization: Boolean? = null
+        private var currentToken = ""
+
+        val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/v1/auth/token") { ex ->
+                val expected = "Basic " + Base64.getEncoder().encodeToString("id:secret".toByteArray())
+                if (ex.requestMethod != "POST" || ex.requestHeaders.getFirst("Authorization") != expected) {
+                    reply(ex, 401, "bad credentials")
+                } else {
+                    currentToken = "token-${++tokensIssued}"
+                    reply(ex, 200, """{"access_token":"$currentToken","token_type":"Bearer","expires_in":"1799"}""")
+                }
+            }
+            createContext("/nmsapi/v1/notams") { ex ->
+                if (ex.requestHeaders.getFirst("Authorization") != "Bearer $currentToken" || rejectNextData) {
+                    rejectNextData = false
+                    reply(ex, 401, "token expired")
+                } else if (ex.requestURI.path.endsWith("/il")) {
+                    fullLoads++
+                    ex.responseHeaders.add("Location", "/download/il.xml.gz")
+                    ex.sendResponseHeaders(302, -1)
+                    ex.close()
+                } else {
+                    changeQueries += URLDecoder.decode(ex.requestURI.rawQuery, Charsets.UTF_8)
+                    reply(ex, 200, changes)
+                }
+            }
+            createContext("/download") { ex ->
+                downloadSawAuthorization = ex.requestHeaders.containsKey("Authorization")
+                reply(ex, 200, gzip(fullLoad))
+            }
+            start()
+        }
+
+        val url get() = "http://127.0.0.1:${server.address.port}"
+
+        private fun reply(ex: HttpExchange, status: Int, body: String) = reply(ex, status, body.toByteArray())
+
+        private fun reply(ex: HttpExchange, status: Int, body: ByteArray) {
+            ex.sendResponseHeaders(status, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+
+        private fun gzip(bytes: ByteArray) =
+            ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(bytes) } }.toByteArray()
+    }
+
+    private lateinit var pg: EmbeddedPostgres
+    private lateinit var nms: FakeNms
+    private lateinit var clock: TestClock
+    private lateinit var store: NotamStore
+    private lateinit var syncer: Syncer
+
+    private fun connection(): Connection = pg.postgresDatabase.connection
+    private fun resource(name: String) = javaClass.getResourceAsStream("/nms/$name")!!.readBytes()
+
+    @BeforeTest
+    fun setUp() {
+        pg = EmbeddedPostgres.start()
+        nms = FakeNms()
+        // When the real sample was taken, so its NOTAMs are current
+        clock = TestClock(Instant.parse("2025-09-12T17:30:00Z"))
+        store = NotamStore(::connection)
+        store.ensureSchema()
+        val client = NmsClient(nms.url, "id", "secret", clock, Duration.ZERO, Duration.ofMillis(10))
+        syncer = Syncer(client, store, Duration.ofHours(24), clock)
+    }
+
+    @AfterTest
+    fun tearDown() {
+        nms.server.stop(0)
+        pg.close()
+    }
+
+    /** FlightIntel-api's query for a location, with its NOW() as the test's time. */
+    private fun apiNotams(location: String): List<Map<String, Any?>> = connection().use { conn ->
+        conn.prepareStatement(
+            "select classification, notamid as \"notamID\", xovernotamid as \"xoverNotamID\", " +
+                "locationdesignator as \"location\", notamtext as text, " +
+                "validfromtimestamp as \"effectiveStart\", validtotimestamp as \"effectiveEnd\", " +
+                "validtoestimated as \"estimatedEnd\", issuedtimestamp as issued " +
+                "from notams where " +
+                "((locationdesignator = ? and ((classification in ('DOM', 'FDC') " +
+                "and xovernotamid is not null) or xovernotamid is null)) " +
+                "or (locationdesignator <> ? and xovernotamaccountability is not null " +
+                "and xovernotamaccountability = (select max(icaoLocation) from notams where locationdesignator = ?))) " +
+                "and (validtotimestamp is null or validtotimestamp AT TIME ZONE 'UTC' > ?) " +
+                "and notamtext not like '%NOTAMC%' and status = 'ACTIVE' " +
+                "order by validtotimestamp desc, notamid asc"
+        ).use { ps ->
+            repeat(3) { ps.setString(it + 1, location) }
+            ps.setObject(4, OffsetDateTime.ofInstant(clock.now, ZoneOffset.UTC))
+            ps.executeQuery().use { rs ->
+                val rows = ArrayList<Map<String, Any?>>()
+                while (rs.next()) {
+                    rows += (1..rs.metaData.columnCount).associate { rs.metaData.getColumnLabel(it) to rs.getObject(it) }
+                }
+                rows
+            }
+        }
+    }
+
+    private fun text(fnsId: Long): String? = connection().use { conn ->
+        conn.prepareStatement("select notamtext from notams where fnsid = ?").use { ps ->
+            ps.setLong(1, fnsId)
+            ps.executeQuery().use { if (it.next()) it.getString(1) else null }
+        }
+    }
+
+    /** The real GeoJSON sample with the first NOTAM's text and update time changed. */
+    private fun changedGeoJson(text: String, lastUpdated: String) = resource("nms-geojson-response.json").decodeToString()
+        .replace("\"text\": \"RWY 20 RWY END ID LGT U/S\"", "\"text\": \"$text\"")
+        .replaceFirst("\"lastUpdated\": \"2025-08-21T02:34:00.000Z\"", "\"lastUpdated\": \"$lastUpdated\"")
+
+    @Test
+    fun fullLoadThenChanges() {
+        // A stale NOTAM fns-client left, which the full load replaces
+        connection().use { conn ->
+            conn.createStatement().execute(
+                "insert into notams (fnsid, notamtext, status, locationdesignator) values (81774091, 'OLD', 'ACTIVE', 'EWR')"
+            )
+        }
+        nms.fullLoad = resource("nms-aixm-initial-load.xml")
+
+        syncer.runOnce()
+        assertEquals(1, nms.fullLoads)
+        assertEquals(false, nms.downloadSawAuthorization, "the token went to the download host")
+        assertEquals(2, store.count())
+        assertNull(text(81774091))
+        assertEquals(clock.now, store.syncState().lastFullLoad)
+
+        val rows = apiNotams("8WC")
+        assertEquals(1, rows.size)
+        assertEquals("08/430", rows[0]["notamID"])
+        assertEquals("RWY 20 RWY END ID LGT U/S", rows[0]["text"])
+        assertEquals("N", rows[0]["estimatedEnd"])
+
+        // Five minutes on: only the changes, since a minute before the last poll
+        val firstPoll = clock.now
+        clock.now = clock.now.plus(Duration.ofMinutes(5))
+        nms.changes = changedGeoJson("RWY 20 RWY END ID LGT OTS", "2025-09-12T17:33:00.000Z")
+        syncer.runOnce()
+        assertEquals(1, nms.fullLoads)
+        assertEquals("lastUpdatedDate=${firstPoll.minus(Duration.ofMinutes(1))}", nms.changeQueries.single())
+        assertEquals("RWY 20 RWY END ID LGT OTS", text(1757609538792382))
+        assertEquals(clock.now, store.syncState().lastPoll)
+
+        // An older copy of a NOTAM doesn't overwrite a newer one
+        clock.now = clock.now.plus(Duration.ofMinutes(5))
+        nms.changes = changedGeoJson("STALE COPY", "2025-08-21T02:34:00.000Z")
+        syncer.runOnce()
+        assertEquals("RWY 20 RWY END ID LGT OTS", text(1757609538792382))
+
+        // A rejected token is replaced once, and the poll still succeeds
+        clock.now = clock.now.plus(Duration.ofMinutes(5))
+        nms.rejectNextData = true
+        syncer.runOnce()
+        assertEquals(2, nms.tokensIssued)
+        // The three polls that were answered; the rejected try isn't counted
+        assertEquals(3, nms.changeQueries.size)
+    }
+
+    @Test
+    fun fullLoadAgainAfterAGapOrADay() {
+        nms.fullLoad = resource("nms-aixm-initial-load.xml")
+        syncer.runOnce()
+        clock.now = clock.now.plus(Duration.ofHours(20))
+        syncer.runOnce()
+        assertEquals(1, nms.fullLoads, "a change poll was enough")
+        clock.now = clock.now.plus(Duration.ofHours(4))
+        syncer.runOnce()
+        assertEquals(2, nms.fullLoads, "a day since the last full load")
+    }
+
+    @Test
+    fun endedAndCancelledNotamsAreRemoved() {
+        clock.now = Instant.parse("2026-12-01T12:00:00Z")
+        nms.fullLoad = resource("synthetic-aixm.xml")
+        syncer.runOnce()
+        // The cancelling NOTAM goes; the FDC one and the permanent one stay
+        assertEquals(2, store.count())
+        val ttn = apiNotams("TTN").single()
+        assertEquals("6/3003", ttn["notamID"])
+        assertEquals("Y", ttn["estimatedEnd"])
+        assertEquals("A1234/26", ttn["xoverNotamID"])
+        assertNotNull(apiNotams("EGLL").single()["notamID"])
+
+        // Past the FDC NOTAM's end
+        clock.now = Instant.parse("2027-01-16T00:00:00Z")
+        syncer.runOnce()
+        assertTrue(apiNotams("TTN").isEmpty())
+        assertEquals(1, store.count())
+    }
+
+    @Test
+    fun brokenFullLoadKeepsTheNotamsHeld() {
+        nms.fullLoad = resource("nms-aixm-initial-load.xml")
+        syncer.runOnce()
+        val state = store.syncState()
+
+        // A day on, NMS sends an empty load
+        clock.now = clock.now.plus(Duration.ofHours(25))
+        nms.fullLoad = """<?xml version="1.0"?><FeatureCollection/>""".toByteArray()
+        assertFails { syncer.runOnce() }
+        assertEquals(2, store.count())
+        assertEquals(state, store.syncState())
+
+        // And one cut off part way
+        nms.fullLoad = resource("nms-aixm-initial-load.xml").let { it.copyOf(it.size / 2) }
+        assertFails { syncer.runOnce() }
+        assertEquals(2, store.count())
+        assertFalse(apiNotams("8WC").isEmpty())
+    }
+}

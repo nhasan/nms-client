@@ -1,0 +1,209 @@
+package com.nadmm.nms
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import org.slf4j.LoggerFactory
+import java.io.BufferedInputStream
+import java.io.IOException
+import java.io.InputStream
+import java.net.URI
+import java.net.URLEncoder
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.charset.StandardCharsets
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+import java.util.Base64
+import java.util.zip.GZIPInputStream
+
+/**
+ * The FAA NOTAM Management Service (NMS) API:
+ *
+ * - `POST /v1/auth/token`: an OAuth 2 bearer token for the client credentials
+ * - `GET /nmsapi/v1/notams/il`: every current NOTAM, as gzipped AIXM 5.1
+ * - `GET /nmsapi/v1/notams?lastUpdatedDate=…`: those changed since then, as GeoJSON
+ *
+ * It keeps to about one request a second, the production rate limit; retries
+ * server and network errors; and gets a new token once on a 401.
+ */
+class NmsClient(
+    private val baseUrl: String,
+    private val clientId: String,
+    private val clientSecret: String,
+    private val clock: Clock = Clock.systemUTC(),
+    private val minRequestGap: Duration = Duration.ofMillis(1100),
+    private val retryDelay: Duration = Duration.ofSeconds(2),
+) {
+    private val log = LoggerFactory.getLogger(NmsClient::class.java)
+    private val http = HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(30))
+        // By hand, so the token isn't sent on to a download host
+        .followRedirects(HttpClient.Redirect.NEVER)
+        .build()
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private var token: String? = null
+    private var tokenExpires: Instant = Instant.EPOCH
+    private var lastRequest: Instant = Instant.EPOCH
+
+    class HttpException(val status: Int, message: String) : IOException(message)
+
+    /** The NOTAMs changed since [since], as the NMS GeoJSON response body. */
+    fun changesSince(since: Instant): String {
+        val date = URLEncoder.encode(DateTimeFormatter.ISO_INSTANT.format(since), StandardCharsets.UTF_8)
+        val response = authorized(
+            "$baseUrl/nmsapi/v1/notams?lastUpdatedDate=$date",
+            mapOf("nmsResponseFormat" to "GEOJSON", "Accept" to "application/json"),
+            Duration.ofMinutes(5),
+            HttpResponse.BodyHandlers.ofString(),
+        )
+        return response.body()
+    }
+
+    /**
+     * Every current NOTAM, as an AIXM stream to read and close; ungzipped
+     * when it comes gzipped. NMS may redirect to a signed download URL.
+     */
+    fun fullLoad(): InputStream {
+        val response = authorized(
+            "$baseUrl/nmsapi/v1/notams/il?allowRedirect=true",
+            emptyMap(),
+            Duration.ofMinutes(30),
+            HttpResponse.BodyHandlers.ofInputStream(),
+            allowRedirect = true,
+        )
+        val content = followRedirects(response)
+        return ungzipped(BufferedInputStream(content.body(), 64 * 1024))
+    }
+
+    private fun followRedirects(first: HttpResponse<InputStream>): HttpResponse<InputStream> {
+        var response = first
+        repeat(MAX_REDIRECTS) {
+            if (response.statusCode() !in 300..399) return response
+            val location = response.headers().firstValue("Location").orElseThrow {
+                HttpException(response.statusCode(), "Redirect without a Location")
+            }
+            response.body().close()
+            val next = response.uri().resolve(location)
+            log.info("Full load redirected to {}", next.host)
+            response = send(
+                HttpRequest.newBuilder(next).timeout(Duration.ofMinutes(30)).GET().build(),
+                HttpResponse.BodyHandlers.ofInputStream(),
+            )
+            check(response, allowRedirect = true)
+        }
+        throw HttpException(response.statusCode(), "Too many redirects")
+    }
+
+    private fun ungzipped(input: BufferedInputStream): InputStream {
+        input.mark(2)
+        val b1 = input.read()
+        val b2 = input.read()
+        input.reset()
+        return if (b1 == 0x1f && b2 == 0x8b) GZIPInputStream(input, 64 * 1024) else input
+    }
+
+    /** GETs [url] with a bearer token, getting a new one once if NMS rejects it. */
+    private fun <T> authorized(
+        url: String,
+        headers: Map<String, String>,
+        timeout: Duration,
+        handler: HttpResponse.BodyHandler<T>,
+        allowRedirect: Boolean = false,
+    ): HttpResponse<T> {
+        for (attempt in 1..2) {
+            val builder = HttpRequest.newBuilder(URI(url)).timeout(timeout).GET()
+                .header("Authorization", "Bearer ${token()}")
+            headers.forEach { (k, v) -> builder.header(k, v) }
+            val response = withRetries { send(builder.build(), handler) }
+            if (response.statusCode() == 401 && attempt == 1) {
+                log.warn("NMS rejected the token; getting a new one")
+                discard(response)
+                token = null
+                continue
+            }
+            check(response, allowRedirect)
+            return response
+        }
+        error("unreachable")
+    }
+
+    @Synchronized
+    private fun token(): String {
+        val now = clock.instant()
+        token?.let { if (now.isBefore(tokenExpires.minus(TOKEN_MARGIN))) return it }
+        val basic = Base64.getEncoder().encodeToString("$clientId:$clientSecret".toByteArray())
+        val request = HttpRequest.newBuilder(URI("$baseUrl/v1/auth/token"))
+            .timeout(Duration.ofMinutes(1))
+            .header("Authorization", "Basic $basic")
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .POST(HttpRequest.BodyPublishers.ofString("grant_type=client_credentials"))
+            .build()
+        val response = withRetries { send(request, HttpResponse.BodyHandlers.ofString()) }
+        check(response)
+        val body = json.parseToJsonElement(response.body()).jsonObject
+        val accessToken = (body["access_token"] as? JsonPrimitive)?.contentOrNull
+            ?: throw IOException("NMS token response has no access_token")
+        // NMS gives expires_in as a string of seconds
+        val expiresIn = (body["expires_in"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 1800
+        token = accessToken
+        tokenExpires = now.plusSeconds(expiresIn)
+        log.info("Got an NMS token, good for {} minutes", expiresIn / 60)
+        return accessToken
+    }
+
+    /** Retries [request] on network errors and server errors, waiting longer each time. */
+    private fun <T> withRetries(request: () -> HttpResponse<T>): HttpResponse<T> {
+        var delay = retryDelay
+        for (attempt in 1..MAX_ATTEMPTS) {
+            try {
+                val response = request()
+                if (response.statusCode() < 500 || attempt == MAX_ATTEMPTS) return response
+                log.warn("NMS answered {}; trying again in {}s", response.statusCode(), delay.seconds)
+                discard(response)
+            } catch (e: IOException) {
+                if (attempt == MAX_ATTEMPTS) throw e
+                log.warn("NMS request failed ({}); trying again in {}s", e.message, delay.seconds)
+            }
+            Thread.sleep(delay.toMillis())
+            delay = delay.multipliedBy(2)
+        }
+        error("unreachable")
+    }
+
+    /** Sends [request], spacing requests out to keep to the rate limit. */
+    private fun <T> send(request: HttpRequest, handler: HttpResponse.BodyHandler<T>): HttpResponse<T> {
+        synchronized(this) {
+            val wait = Duration.between(clock.instant(), lastRequest.plus(minRequestGap))
+            if (!wait.isNegative) Thread.sleep(wait.toMillis())
+            lastRequest = clock.instant()
+        }
+        return http.send(request, handler)
+    }
+
+    private fun check(response: HttpResponse<*>, allowRedirect: Boolean = false) {
+        if (response.statusCode() in 200..299) return
+        if (allowRedirect && response.statusCode() in 300..399) return
+        val body = when (val b = response.body()) {
+            is String -> b
+            is InputStream -> b.use { it.readNBytes(500).decodeToString() }
+            else -> ""
+        }
+        throw HttpException(response.statusCode(), "NMS answered ${response.statusCode()} for ${response.uri().path}: ${body.take(500)}")
+    }
+
+    private fun discard(response: HttpResponse<*>) {
+        (response.body() as? InputStream)?.close()
+    }
+
+    companion object {
+        private const val MAX_ATTEMPTS = 3
+        private const val MAX_REDIRECTS = 5
+        private val TOKEN_MARGIN = Duration.ofMinutes(5)
+    }
+}

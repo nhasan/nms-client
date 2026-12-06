@@ -1,0 +1,121 @@
+package com.nadmm.nms
+
+import java.time.Instant
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class ParserTest {
+    private fun resource(name: String) = javaClass.getResourceAsStream("/nms/$name")!!
+
+    @Test
+    fun aixmFullLoad() {
+        val notams = ArrayList<Notam>()
+        val skipped = AixmParser().parse(resource("nms-aixm-initial-load.xml")) { notams += it }
+        assertEquals(0, skipped)
+        assertEquals(2, notams.size)
+
+        val rwy = notams.first { it.fnsId == 1757609538792382 }
+        assertEquals("RWY 20 RWY END ID LGT U/S", rwy.text)
+        assertEquals("8WC", rwy.location)
+        assertEquals("DOM", rwy.classification)
+        assertEquals("STL", rwy.accountability)
+        assertEquals("08/430", rwy.notamId)
+        assertEquals(Instant.parse("2025-08-21T02:34:00Z"), rwy.issued)
+        assertEquals(Instant.parse("2025-08-21T02:34:00Z"), rwy.validFrom)
+        assertEquals(Instant.parse("2025-10-01T23:59:00Z"), rwy.validTo)
+        assertFalse(rwy.validToEstimated)
+        assertEquals(Notam.Status.ACTIVE, rwy.status)
+    }
+
+    @Test
+    fun geoJsonChanges() {
+        val body = resource("nms-geojson-response.json").readBytes().decodeToString()
+        val notams = GeoJsonParser().parse(body)
+        assertEquals(2, notams.size)
+
+        val rwy = notams[0]
+        assertEquals(1757609538792382, rwy.fnsId)
+        assertEquals("08/430", rwy.notamId)
+        assertEquals("K8WC", rwy.icaoLocation)
+        assertEquals("RWY 20 RWY END ID LGT U/S", rwy.text)
+
+        val uas = notams[1]
+        assertEquals("04/221", uas.notamId)
+        assertEquals("ZBW", uas.location)
+        assertEquals("BDR", uas.accountability)
+        assertEquals(Instant.parse("2025-11-02T00:01:00Z"), uas.validTo)
+    }
+
+    @Test
+    fun bothFormatsAgree() {
+        // The same NOTAM, from the full load and from a change poll
+        val fromAixm = ArrayList<Notam>().also { list ->
+            AixmParser().parse(resource("nms-aixm-initial-load.xml")) { list += it }
+        }.associateBy { it.fnsId }
+        val fromGeoJson = GeoJsonParser().parse(resource("nms-geojson-response.json").readBytes().decodeToString())
+        for (g in fromGeoJson) {
+            val a = fromAixm[g.fnsId] ?: continue
+            // The AIXM sample has no ICAO location for one of them
+            assertEquals(g.copy(icaoLocation = a.icaoLocation), a)
+        }
+    }
+
+    @Test
+    fun aixmOtherCases() {
+        val notams = ArrayList<Notam>()
+        AixmParser().parse(resource("synthetic-aixm.xml")) { notams += it }
+        assertEquals(3, notams.size)
+
+        val fdc = notams[0]
+        assertEquals("6/3003", fdc.notamId)
+        assertEquals("FDC", fdc.classification)
+        assertEquals("A1234/26", fdc.xoverNotamId)
+        assertEquals("KTTN", fdc.xoverAccountability)
+        assertTrue(fdc.validToEstimated)
+        assertEquals(Instant.parse("2027-01-15T23:59:00Z"), fdc.validTo)
+        // The translation's own type and text aren't the NOTAM's
+        assertTrue(fdc.text!!.startsWith("IAP TRENTON MERCER"))
+
+        val perm = notams[1]
+        assertEquals("A0332/26", perm.notamId)
+        assertNull(perm.validTo)
+        assertFalse(perm.validToEstimated)
+        assertNull(perm.updated)
+        assertNull(perm.xoverNotamId)
+
+        val cancel = notams[2]
+        assertEquals(Notam.Status.CANCELLED, cancel.status)
+    }
+
+    @Test
+    fun geoJsonFailure() {
+        val e = runCatching {
+            GeoJsonParser().parse("""{"status":"Failure","errors":[{"code":"401","message":"Bad token"}]}""")
+        }.exceptionOrNull()
+        assertTrue(e is GeoJsonParser.FailureException && "Bad token" in e.message!!)
+    }
+
+    @Test
+    fun notamIds() {
+        val issued = Instant.parse("2026-07-14T13:21:00Z")
+        assertEquals("07/144", Notam.formatNotamId("DOM", "A", "144", "2026", issued))
+        assertEquals("07/144", Notam.formatNotamId("DOM", "A", "07/144", "2026", issued))
+        assertEquals("6/3003", Notam.formatNotamId("FDC", "", "3003", "2026", issued))
+        assertEquals("A0332/26", Notam.formatNotamId("INTL", "A", "332", "2026", issued))
+        assertEquals("SW0012", Notam.formatNotamId("DOM", "SW", "12", "2026", issued))
+        assertNull(Notam.formatNotamId("DOM", "A", null, "2026", issued))
+        assertEquals(1796329120632893, Notam.fnsIdOf("NMS_ID_1796329120632893"))
+        assertNull(Notam.fnsIdOf("NMS_ID_"))
+    }
+
+    @Test
+    fun times() {
+        assertEquals(Instant.parse("2025-10-01T23:59:00Z") to false, Times.parse("2025-10-01T23:59:00.000Z"))
+        assertEquals(Instant.parse("2025-10-01T23:59:00Z") to true, Times.parse("2510012359EST"))
+        assertEquals(null to false, Times.parse("PERM"))
+        assertEquals(null to false, Times.parse(""))
+    }
+}

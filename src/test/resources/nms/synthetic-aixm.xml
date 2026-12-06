@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<!-- Synthetic test data, written for nms-client in the structure of the NMS
+     full load, for cases the real sample lacks. Not real NOTAMs. -->
+<ns3:FeatureCollection
+xmlns="http://www.aixm.aero/schema/5.1/message"
+xmlns:aixm="http://www.aixm.aero/schema/5.1"
+xmlns:event="http://www.aixm.aero/schema/5.1/event"
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+xmlns:gml="http://www.opengis.net/gml/3.2"
+xmlns:fnse="http://www.aixm.aero/schema/5.1/extensions/FAA/FNSE"
+xmlns:ns3="http://www.opengis.net/wfs/2.0">
+<aixm:member><AIXMBasicMessage gml:id="NMS_ID_1796329120632893"><hasMember><event:Event gml:id="Event_1"><event:timeSlice><event:EventTimeSlice gml:id="Event_TS_1">
+<gml:validTime><gml:TimePeriod gml:id="TP_1"><gml:beginPosition>2026-11-20T14:00:00.000Z</gml:beginPosition><gml:endPosition indeterminatePosition="unknown">2027-01-15T23:59:00.000Z</gml:endPosition></gml:TimePeriod></gml:validTime>
+<aixm:interpretation>BASELINE</aixm:interpretation>
+<event:textNOTAM><event:NOTAM gml:id="NOTAM_1"><event:series></event:series><event:number>3003</event:number><event:year>2026</event:year><event:type>N</event:type><event:issued>2026-11-20T13:55:00.000Z</event:issued><event:location>TTN</event:location><event:text>IAP TRENTON MERCER, TRENTON, NJ. RNAV (GPS) RWY 6, AMDT 2... LPV DA 413/ HAT 200.</event:text>
+<event:translation><event:NOTAMTranslation gml:id="TR_1"><event:type>LOCAL_FORMAT</event:type><event:simpleText>!FDC 6/3003 TTN IAP ...</event:simpleText></event:NOTAMTranslation></event:translation></event:NOTAM></event:textNOTAM>
+<event:extension><fnse:EventExtension gml:id="EXT_1"><fnse:classification>FDC</fnse:classification><fnse:accountId>FDC</fnse:accountId><fnse:lastUpdated>2026-11-20T13:55:00.000Z</fnse:lastUpdated><fnse:icaoLocation>KTTN</fnse:icaoLocation><fnse:xovernotamID>A1234/26</fnse:xovernotamID><fnse:xoveraccountID>KTTN</fnse:xoveraccountID></fnse:EventExtension></event:extension>
+</event:EventTimeSlice></event:timeSlice></event:Event></hasMember></AIXMBasicMessage></aixm:member>
+<aixm:member><AIXMBasicMessage gml:id="NMS_ID_1796329120630001"><hasMember><event:Event gml:id="Event_2"><event:timeSlice><event:EventTimeSlice gml:id="Event_TS_2">
+<gml:validTime><gml:TimePeriod gml:id="TP_2"><gml:beginPosition>2026-03-01T00:00:00.000Z</gml:beginPosition><gml:endPosition indeterminatePosition="unknown"/></gml:TimePeriod></gml:validTime>
+<event:textNOTAM><event:NOTAM gml:id="NOTAM_2"><event:series>A</event:series><event:number>332</event:number><event:year>2026</event:year><event:type>N</event:type><event:issued>2026-02-28T10:00:00.000Z</event:issued><event:location>EGLL</event:location><event:text>RWY 09L/27R CLSD</event:text><event:effectiveEnd>PERM</event:effectiveEnd></event:NOTAM></event:textNOTAM>
+<event:extension><fnse:EventExtension gml:id="EXT_2"><fnse:classification>INTL</fnse:classification><fnse:accountId>EGLL</fnse:accountId><fnse:lastUpdated xsi:nil="true"/><fnse:icaoLocation>EGLL</fnse:icaoLocation></fnse:EventExtension></event:extension>
+</event:EventTimeSlice></event:timeSlice></event:Event></hasMember></AIXMBasicMessage></aixm:member>
+<aixm:member><AIXMBasicMessage gml:id="NMS_ID_1796329120630002"><hasMember><event:Event gml:id="Event_3"><event:timeSlice><event:EventTimeSlice gml:id="Event_TS_3">
+<gml:validTime><gml:TimePeriod gml:id="TP_3"><gml:beginPosition>2026-11-21T09:00:00.000Z</gml:beginPosition></gml:TimePeriod></gml:validTime>
+<event:textNOTAM><event:NOTAM gml:id="NOTAM_3"><event:series>A</event:series><event:number>145</event:number><event:year>2026</event:year><event:type>C</event:type><event:issued>2026-11-21T09:00:00.000Z</event:issued><event:location>EWR</event:location><event:text>NOTAMC 11/144 EWR</event:text></event:NOTAM></event:textNOTAM>
+<event:extension><fnse:EventExtension gml:id="EXT_3"><fnse:classification>DOM</fnse:classification><fnse:accountId>EWR</fnse:accountId><fnse:lastUpdated>2026-11-21T09:00:00.000Z</fnse:lastUpdated><fnse:icaoLocation>KEWR</fnse:icaoLocation></fnse:EventExtension></event:extension>
+</event:EventTimeSlice></event:timeSlice></event:Event></hasMember></AIXMBasicMessage></aixm:member>
+</ns3:FeatureCollection>
