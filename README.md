@@ -1,5 +1,7 @@
 # nms-client
 
+[![Tests](https://github.com/nhasan/nms-client/actions/workflows/test.yml/badge.svg)](https://github.com/nhasan/nms-client/actions/workflows/test.yml)
+
 Keeps FlightIntel's `notams` table up to date from the FAA's NOTAM Management
 Service (NMS) API, in place of fns-client, which fed it from the retiring
 Federal NOTAM System over SWIM. It writes the same columns with the same
