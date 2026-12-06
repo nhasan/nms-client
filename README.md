@@ -109,3 +109,9 @@ FlightIntel-api's own query. `src/test/resources/nms/nms-aixm-initial-load.xml`
 and `nms-geojson-response.json` are sample NMS responses from
 [RISCfuture/notams](https://github.com/RISCfuture/notams) (MIT licence);
 `synthetic-aixm.xml` is made up, for cases the samples lack.
+
+## License
+
+GNU General Public License v3.0; see [LICENSE](LICENSE). The NMS sample
+responses in `src/test/resources/nms` from RISCfuture/notams are under its MIT
+licence.
