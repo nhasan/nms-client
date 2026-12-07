@@ -91,6 +91,22 @@ class ParserTest {
     }
 
     @Test
+    fun spelledOutClassifications() {
+        // The NMS API spells classifications out; the table keeps the short forms
+        val body = resource("nms-geojson-response.json").readBytes().decodeToString()
+            .replace("\"classification\": \"DOM\"", "\"classification\": \"DOMESTIC\"")
+        val notams = GeoJsonParser().parse(body)
+        assertEquals("DOM", notams[0].classification)
+        assertEquals("08/430", notams[0].notamId)
+        assertEquals("INTL", Notam.normalizeClassification("INTERNATIONAL"))
+        assertEquals("MIL", Notam.normalizeClassification("military"))
+        assertEquals("LMIL", Notam.normalizeClassification("LOCAL_MILITARY"))
+        assertEquals("FDC", Notam.normalizeClassification("FDC"))
+        assertEquals("DOM", Notam.normalizeClassification("DOM"))
+        assertNull(Notam.normalizeClassification(" "))
+    }
+
+    @Test
     fun geoJsonFailure() {
         val e = runCatching {
             GeoJsonParser().parse("""{"status":"Failure","errors":[{"code":"401","message":"Bad token"}]}""")

@@ -44,7 +44,7 @@ class GeoJsonParser {
         val text = n.string("text") ?: return null
         val issued = Times.instant(n.string("issued"))
         val (end, endEstimated) = Times.parse(n.string("effectiveEnd"))
-        val classification = n.string("classification")
+        val classification = Notam.normalizeClassification(n.string("classification"))
         // Not seen in a sample yet: the names the AIXM and the FAA's older
         // NOTAM API used
         val estimated = n.string("estimatedEnd", "effectiveEndEstimated")

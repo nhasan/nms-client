@@ -10,22 +10,31 @@ meanings, so FlightIntel-api and the app need no changes.
 ## How it works
 
 - **Full load:** `GET /nmsapi/v1/notams/il` gives every current NOTAM as
-  gzipped AIXM 5.1. They're read as a stream into a staging table, then
+  gzipped AIXM 5.1, handed over from NMS's `/nmsapi/v1/content/{token}`
+  endpoint, by a redirect or a JSON reply naming it. That endpoint needs the
+  bearer token too; the token goes only to NMS's own host, never to another.
+  The NOTAMs are read as a stream into a staging table, then
   swapped in, in one transaction, so readers never see a partial table. A load
   with fewer than half the NOTAMs held is refused, as a sign of a broken
   download.
 - **Changes:** every 5 minutes, `GET /nmsapi/v1/notams?lastUpdatedDate=…` gives
   the NOTAMs changed since the last poll, as GeoJSON. Each is added or
   updated, unless the table holds a newer copy.
-- **Full load again** when there's none yet, when the last poll is over 23
-  hours ago (NMS keeps about a day of changes), and every 24 hours to catch
-  anything change polls miss.
+- **Full load again** every 24 hours, to catch anything change polls miss, and
+  when the last poll is over 23 hours ago (NMS keeps 24 hours of changes).
+  NMS allows a full load at most once a day, so one never follows another
+  within 24 hours, and a failed one waits an hour before it's tried again. If
+  polls stopped for over 23 hours within a day of the last full load, the
+  last 23 hours of changes are taken, and the next full load fills in the rest.
 - **Cleanup:** after each run, NOTAMs that have ended, and cancelling NOTAMs,
   are removed, as fns-client did.
 - **Auth:** an OAuth 2 client-credentials token from `POST /v1/auth/token`,
   renewed before it expires, and once more if NMS rejects it. Requests are
-  spaced a little over a second apart, the production rate limit; server and
+  spaced a little over a second apart, the staging rate limit; server and
   network errors are retried.
+- **Classifications:** the NMS API spells them out (`DOMESTIC`,
+  `INTERNATIONAL`, `MILITARY`, `LOCAL_MILITARY`); they're stored as the table
+  always had them: `DOM`, `INTL`, `MIL`, `LMIL`, `FDC`.
 
 Its own state, when it last polled and last loaded everything, is in the
 `nms_sync_state` table.
@@ -36,8 +45,8 @@ Its own state, when it last polled and last loaded everything, is in the
 |---|---|---|
 | `NMS_CLIENT_ID`, `NMS_CLIENT_SECRET` | | From the FAA, for the environment in `NMS_BASE_URL` |
 | `NMS_BASE_URL` | `https://api-nms.aim.faa.gov` | Staging: `https://api-staging.cgifederal-aim.com` |
-| `NMS_POLL_MINUTES` | 5 | |
-| `NMS_FULL_LOAD_HOURS` | 24 | |
+| `NMS_POLL_MINUTES` | 5 | At least 3: NMS production allows a change poll every 3 minutes |
+| `NMS_FULL_LOAD_HOURS` | 24 | At least 24: NMS allows a full load once a day |
 | `DB_URL` | `jdbc:postgresql://postgres:5432/postgres` | |
 | `DB_USER` | `postgres` | |
 | `DB_PASSWORD` | | |
@@ -88,18 +97,20 @@ Times are stored as UTC in columns without a time zone, as before.
 
 ## To check with real NMS data
 
-The FAA gives its API documentation only with credentials. The endpoints and
-response shapes here come from an open-source NMS client in production use
-([RISCfuture/notams](https://github.com/RISCfuture/notams)) and its sample
-responses. Once credentials arrive, check:
+The endpoints, token, limits and the full load's handover follow the FAA's
+NMS-API OpenAPI description (1.0.18) and FAQ, sent with the staging
+credentials; its full-load sample is the one in the tests. They don't show a
+change poll's GeoJSON in full, so check these against real staging data:
 
-- The endpoint paths and the full load's redirect, against the FAA's documentation.
 - **Cross-over NOTAMs in GeoJSON:** neither sample has one. It accepts
   `xovernotamID`/`xoverNotamID`/`xoverNotamId` and
   `xoveraccountID`/`xoverAccountID`/`xoverAccountId`. FlightIntel-api uses
   these to show cross-over NOTAMs, and the daily full load fills them either way.
-- **Cancellations in GeoJSON:** how NMS marks a NOTAM that a later one cancels
-  isn't known. The daily full load drops it within a day.
+- **Cancellations in GeoJSON:** change polls include canceled and replaced
+  NOTAMs (the FAQ), but how one is marked isn't shown; the FAQ mentions a
+  `cancelationDate`. Until that's known, it's kept as active, and the daily
+  full load drops it within a day. Expiring NOTAMs aren't in change polls;
+  they're removed once their end time passes.
 - **Estimated ends in GeoJSON:** it takes an end ending in EST, or an
   `estimatedEnd` field.
 

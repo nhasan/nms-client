@@ -36,6 +36,24 @@ data class Notam(
 
     companion object {
         /**
+         * [classification] as the `notams` table and FlightIntel-api have it:
+         * DOM, INTL, MIL, LMIL or FDC. The NMS API spells them out (DOMESTIC,
+         * INTERNATIONAL, MILITARY, LOCAL_MILITARY), while its AIXM gives the
+         * short forms; either reads the same.
+         */
+        fun normalizeClassification(classification: String?): String? {
+            val c = classification?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: return null
+            return CLASSIFICATIONS[c] ?: c
+        }
+
+        private val CLASSIFICATIONS = mapOf(
+            "DOMESTIC" to "DOM",
+            "INTERNATIONAL" to "INTL",
+            "MILITARY" to "MIL",
+            "LOCAL_MILITARY" to "LMIL",
+        )
+
+        /**
          * The number in an NMS ID such as `NMS_ID_1757609538792382`, or null when
          * it has none.
          */

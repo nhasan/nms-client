@@ -96,7 +96,7 @@ class AixmParser {
         val issued = Times.instant(f["issued"])
         val (begin, _) = Times.parse(f["begin"] ?: f["effectiveStart"])
         val (end, endEstimated) = Times.parse(f["end"] ?: f["effectiveEnd"])
-        val classification = f["classification"]
+        val classification = Notam.normalizeClassification(f["classification"])
         return Notam(
             fnsId = fnsId,
             issued = issued,
