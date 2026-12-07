@@ -146,7 +146,12 @@ class NotamStore(private val connect: () -> Connection) {
             "xovernotamaccountability, icaolocation) " +
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?) " +
             "ON CONFLICT (fnsid) DO UPDATE SET " +
-            UPDATED_COLUMNS.joinToString(", ") { "$it = EXCLUDED.$it" } +
+            UPDATED_COLUMNS.joinToString(", ") { column ->
+                // Change polls carry no cross-over NOTAM, which the full load
+                // gave: keep it rather than blank it
+                if (onlyNewer && column in KEPT_WHEN_MISSING) "$column = COALESCE(EXCLUDED.$column, $table.$column)"
+                else "$column = EXCLUDED.$column"
+            } +
             // A change poll may bring an update older than one held
             if (onlyNewer) " WHERE $table.updatedtimestamp IS NULL OR EXCLUDED.updatedtimestamp IS NULL " +
                 "OR EXCLUDED.updatedtimestamp >= $table.updatedtimestamp" else ""
@@ -189,6 +194,8 @@ class NotamStore(private val connect: () -> Connection) {
 
     companion object {
         private const val BATCH_SIZE = 500
+
+        private val KEPT_WHEN_MISSING = setOf("xovernotamid", "xovernotamaccountability")
 
         private val UPDATED_COLUMNS = listOf(
             "correlationid", "updatedtimestamp", "validfromtimestamp", "validtotimestamp",

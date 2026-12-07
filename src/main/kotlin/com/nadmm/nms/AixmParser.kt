@@ -72,7 +72,9 @@ class AixmParser {
         }
         val fnsId = Notam.fnsIdOf(id)
         if (fnsId == null || !fields.containsKey("text")) {
-            log.warn("Skipping AIXM message {}: no NOTAM ID or text", id)
+            // A few, mostly foreign military NOTAMs, have their text only in an
+            // HTML translation, as fns-client found too; the run's total is logged
+            log.debug("Skipping AIXM message {}: no NOTAM ID or text", id)
             return null
         }
         return toNotam(fnsId, fields, endIndeterminate[0])

@@ -62,8 +62,9 @@ data class Notam(
 
         /**
          * The NOTAM's number as pilots know it, formatted as fns-client did for
-         * each classification. [number] may be plain (430) or already carry its
-         * month or year (08/430), as the NMS GeoJSON gives it.
+         * each classification from a plain [number] (430), as the AIXM gives
+         * it, or as it is when it's formatted already (08/430, A8455/26), as
+         * the NMS GeoJSON gives it.
          */
         fun formatNotamId(
             classification: String?,
@@ -72,8 +73,12 @@ data class Notam(
             year: String?,
             issued: Instant?,
         ): String? {
-            val n = number?.substringAfterLast('/')?.trim()?.toIntOrNull() ?: return null
-            val s = series?.trim().orEmpty()
+            // NMS's GeoJSON gives it formatted already, such as A8455/26, 12/055 or 6/1434
+            number?.trim()?.takeIf { '/' in it }?.let { return it }
+            val n = number?.trim()?.toIntOrNull() ?: return null
+            // AIXM writes series outside its code list as OTHER:<code>, such as
+            // OTHER:SWOP for a SNOWTAM
+            val s = series?.trim()?.removePrefix("OTHER:").orEmpty()
             val issuedUtc = issued?.atZone(ZoneOffset.UTC)
             return when {
                 s.startsWith("SW") -> "%s%04d".format(s, n)

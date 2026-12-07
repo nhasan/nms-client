@@ -83,36 +83,45 @@ Stop fns-client's `notams` container first: the two would both write the table.
 | Column | Full load (AIXM) | Changes (GeoJSON) |
 |---|---|---|
 | `fnsid` | the number in `AIXMBasicMessage gml:id` `NMS_ID_<n>` | the number in `notam.id` |
-| `notamid` | series, number, year and issue time, formatted per classification as fns-client did: DOM `07/144`, FDC `6/3003`, INTL and MIL `A0332/26`, series SW `SW0012` | the same, from `notam.number`, which may already carry the month (`08/430`) |
+| `notamid` | series, number, year and issue time, formatted per classification as fns-client did: DOM `07/144`, FDC `6/3003`, INTL and MIL `A0332/26`, series SW `SW0012` | `notam.number`, which NMS sends formatted already: `12/055`, `6/1434`, `A8455/26`, `M4030/26` |
 | `classification`, `notamaccountability`, `icaolocation` | `fnse:classification`, `fnse:accountId`, `fnse:icaoLocation` | `classification`, `accountId`, `icaoLocation` |
-| `xovernotamid`, `xovernotamaccountability` | `fnse:xovernotamID`, `fnse:xoveraccountID` | see below |
+| `xovernotamid`, `xovernotamaccountability` | `fnse:xovernotamID`, `fnse:xoveraccountID` | not sent; the full load's are kept |
 | `locationdesignator`, `notamtext` | `event:location`, `event:text` | `location`, `text` |
 | `issuedtimestamp`, `updatedtimestamp` | `event:issued`, `fnse:lastUpdated` | `issued`, `lastUpdated` |
-| `validfromtimestamp`, `validtotimestamp` | the event's valid time, else `effectiveStart`/`End`; PERM gives no end | `effectiveStart`, `effectiveEnd` |
-| `validtoestimated` | `Y` when a given end has `indeterminatePosition="unknown"` or ends in EST | `Y` when the end ends in EST |
+| `validfromtimestamp`, `validtotimestamp` | the event's valid time, else `effectiveStart`/`End`; PERM gives no end | `effectiveStart`, and `effectiveEnd` or, when it's sooner, `cancelationDate`, so a canceled NOTAM is removed |
+| `validtoestimated` | `Y` when a given end has `indeterminatePosition="unknown"` or ends in EST | `Y` when `estimated` is `True` |
 | `status` | `CANCELLED` for a cancelling NOTAM (type C), else `ACTIVE` | the same, or a `status` field when there is one |
 | `correlationid`, `aixmnotammessage`, `storedtimestamp` | -1, as fns-client stored for full loads; null, as nothing reads it; when it was stored | the same |
 
 Times are stored as UTC in columns without a time zone, as before.
 
-## To check with real NMS data
+## Checked against NMS
 
 The endpoints, token, limits and the full load's handover follow the FAA's
 NMS-API OpenAPI description (1.0.18) and FAQ, sent with the staging
-credentials; its full-load sample is the one in the tests. They don't show a
-change poll's GeoJSON in full, so check these against real staging data:
+credentials; its full-load sample is the one in the tests.
 
-- **Cross-over NOTAMs in GeoJSON:** neither sample has one. It accepts
-  `xovernotamID`/`xoverNotamID`/`xoverNotamId` and
-  `xoveraccountID`/`xoverAccountID`/`xoverAccountId`. FlightIntel-api uses
-  these to show cross-over NOTAMs, and the daily full load fills them either way.
-- **Cancellations in GeoJSON:** change polls include canceled and replaced
-  NOTAMs (the FAQ), but how one is marked isn't shown; the FAQ mentions a
-  `cancelationDate`. Until that's known, it's kept as active, and the daily
-  full load drops it within a day. Expiring NOTAMs aren't in change polls;
-  they're removed once their end time passes.
-- **Estimated ends in GeoJSON:** it takes an end ending in EST, or an
-  `estimatedEnd` field.
+Change polls were checked against NMS staging (an hour of changes, 1,369
+NOTAMs, on 2026-12-07), and `staging-changes-sample.json` in the tests is
+taken from them:
+
+- **Classifications** come short (`DOM`, `INTL`, `MIL`, `FDC`), though the API
+  defines the long names; either is stored short.
+- **Numbers** come formatted already, and are stored as they are.
+- **Canceled NOTAMs** come back with `cancelationDate`, the original and the
+  canceling NOTAM alike; the NOTAM ends then, so it's removed. Expiring NOTAMs
+  aren't in change polls; they're removed once their end time passes.
+- **Estimated ends** are `"estimated": "True"`.
+- **Cross-over NOTAMs** aren't in change polls at all. The full load gives
+  them, and change polls keep them rather than blank them.
+
+A full load from staging, the same day, ran end to end into a throwaway
+Postgres: the file came from NMS's content endpoint with the token, and
+80,906 NOTAMs were stored in 16 seconds; removing those already ended or
+canceled left 72,112, with a NOTAM number on every one and 16,620 cross-over
+NOTAMs. 69, mostly foreign military NOTAMs, have their text only in an HTML
+translation and are skipped, as fns-client skipped them. SNOWTAM series come
+as `OTHER:SWOP`; the `OTHER:` is dropped, giving numbers such as `SWOP0023`.
 
 ## Tests
 
@@ -122,6 +131,17 @@ FlightIntel-api's own query. `src/test/resources/nms/nms-aixm-initial-load.xml`
 and `nms-geojson-response.json` are sample NMS responses from
 [RISCfuture/notams](https://github.com/RISCfuture/notams) (MIT licence);
 `synthetic-aixm.xml` is made up, for cases the samples lack.
+
+To run a full load and a change poll against the real NMS API named in a
+`.env` file (as `NMS_BASE_URL`, `NMS_CLIENT_ID` and `NMS_CLIENT_SECRET`) into a
+throwaway Postgres:
+
+```
+./gradlew test --tests '*LiveStagingTest' -Pnms.live=true
+```
+
+It's skipped otherwise, so CI never calls NMS. NMS allows one full load a day,
+so run it sparingly.
 
 ## License
 

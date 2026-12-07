@@ -1,0 +1,489 @@
+{
+ "status": "Success",
+ "data": {
+  "geojson": [
+   {
+    "type": "Feature",
+    "properties": {
+     "coreNOTAMData": {
+      "notamEvent": {
+       "scenario": "982"
+      },
+      "notam": {
+       "id": "NMS_ID_1796145672011000",
+       "series": "A",
+       "number": "A8455/26",
+       "year": "2026",
+       "type": "N",
+       "issued": "2026-12-01T17:20:00.000Z",
+       "affectedFir": "GCCC",
+       "selectionCode": "QMRLC",
+       "traffic": "IV",
+       "purpose": "NBO",
+       "scope": "A ",
+       "minimumFl": "000",
+       "maximumFl": "999",
+       "location": "GCLP",
+       "effectiveStart": "2026-12-09T08:30:00.000Z",
+       "effectiveEnd": "2026-12-09T13:30:00.000Z",
+       "text": "RWY 03L/21R CLSD EXC SEGMENT A5. AVBL PPR 10MIN",
+       "classification": "INTL",
+       "cancelationDate": "2026-12-07T12:59:00.000Z",
+       "accountId": "LEANYNYX",
+       "lastUpdated": "2026-12-07T12:59:00.000Z",
+       "icaoLocation": "GCLP",
+       "coordinates": "2756N01523W"
+      },
+      "notamTranslation": [
+       {
+        "type": "ICAO",
+        "formattedText": "A8455/26 NOTAMN\r\nQ) GCCC/QMRLC/IV/NBO/A /000/999/2756N01523W005\r\nA) GCLP B) 2612090830 C) 2612091330\r\nE) RWY 03L/21R CLSD EXC SEGMENT A5. AVBL PPR 10MIN"
+       }
+      ]
+     }
+    },
+    "geometry": {
+     "type": "GeometryCollection",
+     "geometries": [
+      {
+       "type": "Point",
+       "coordinates": [
+        -15.386667,
+        27.931944
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "type": "Feature",
+    "properties": {
+     "coreNOTAMData": {
+      "notamEvent": {
+       "scenario": "6000"
+      },
+      "notam": {
+       "id": "NMS_ID_1796648380877304",
+       "series": "A",
+       "number": "A5543/26",
+       "year": "2026",
+       "type": "C",
+       "issued": "2026-12-07T12:58:00Z",
+       "affectedFir": "KZBW",
+       "selectionCode": "QMRXX",
+       "minimumFl": "000",
+       "maximumFl": "999",
+       "location": "BDL",
+       "effectiveStart": "2026-12-07T12:58:00Z",
+       "effectiveEnd": "2026-12-10T12:58:00Z",
+       "text": "A5543/26 NOTAMC A5537/26\nQ) KZBW/QMRXX////000/999/4156N07241W005\nA) KBDL\nB) 2612071258\nE) RWY 15 FICON 5/5/5 100 PCT WET OBS AT 2612071223.\nCANCELED",
+       "classification": "INTL",
+       "accountId": "KBDL",
+       "lastUpdated": "2026-12-07T12:58:00Z",
+       "icaoLocation": "KBDL",
+       "coordinates": "4156N07241W",
+       "radius": "005"
+      },
+      "notamTranslation": [
+       {
+        "type": "ICAO",
+        "formattedText": "A5543/26 NOTAMC A5537/26\nQ) KZBW/QMRXX////000/999/4156N07241W005\nA) KBDL\nB) 2612071258\nE) RWY 15 FICON 5/5/5 100 PCT WET OBS AT 2612071223.\nCANCELED"
+       }
+      ]
+     }
+    },
+    "geometry": {
+     "type": "GeometryCollection",
+     "geometries": [
+      {
+       "type": "Point",
+       "coordinates": [
+        -72.68431583,
+        41.93903222
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "type": "Feature",
+    "properties": {
+     "coreNOTAMData": {
+      "notamEvent": {
+       "scenario": "510"
+      },
+      "notam": {
+       "id": "NMS_ID_1796648392628276",
+       "number": "12/100",
+       "year": "2026",
+       "type": "N",
+       "issued": "2026-12-07T12:58:00Z",
+       "affectedFir": "ZMP",
+       "selectionCode": "QLIAS",
+       "purpose": "BO",
+       "minimumFl": "000",
+       "maximumFl": "999",
+       "location": "Y51",
+       "effectiveStart": "2026-12-07T12:57:00Z",
+       "effectiveEnd": "2027-06-07T21:11:00Z",
+       "estimated": "True",
+       "text": "RWY 11 RWY END ID LGT U/S",
+       "classification": "DOM",
+       "accountId": "GRB",
+       "lastUpdated": "2026-12-07T12:58:00Z",
+       "radius": "5"
+      },
+      "notamTranslation": [
+       {
+        "type": "LOCAL_FORMAT",
+        "simpleText": "!GRB 12/100 Y51 RWY 11 RWY END ID LGT U/S 2612071257-2706072111EST"
+       },
+       {
+        "type": "ICAO",
+        "formattedText": "12/100 NOTAMR \r\nQ) KZMP/QLIAS/IV/BO/A/000/999/4334N09053W005 \r\nA) Y51 \r\nB) 2612071257 \r\nC) 2706072111EST \r\n\r\nE) RWY 11 RWY END ID LGT \r\n U/S"
+       }
+      ]
+     }
+    },
+    "geometry": {
+     "type": "GeometryCollection",
+     "geometries": [
+      {
+       "type": "Polygon",
+       "coordinates": [
+        [
+         [
+          -90.90833101849842,
+          43.5828350251071
+         ],
+         [
+          -90.9084249814744,
+          43.5826852526935
+         ],
+         [
+          -90.8946829116349,
+          43.5781442305138
+         ],
+         [
+          -90.89458892167131,
+          43.5782939917311
+         ],
+         [
+          -90.90833101849842,
+          43.5828350251071
+         ]
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "type": "Feature",
+    "properties": {
+     "coreNOTAMData": {
+      "notamEvent": {
+       "scenario": "802"
+      },
+      "notam": {
+       "id": "NMS_ID_1796648883821501",
+       "number": "6/1434",
+       "year": "2026",
+       "type": "N",
+       "issued": "2026-12-07T13:07:00Z",
+       "selectionCode": "QPIXX",
+       "purpose": "NBO",
+       "location": "ROC",
+       "effectiveStart": "2026-12-07T13:07:00Z",
+       "effectiveEnd": "2027-03-05T13:07:00Z",
+       "estimated": "True",
+       "text": "IAP FREDERICK DOUGLASS/GREATER ROCHESTER INTL, ROCHESTER, NY.\nRNAV (GPS) RWY 7, AMDT 1B...\nLP MDA 1020/HAT 473 ALL CATS. VISIBILITY CAT C/D 1 3/8. VDP 1.35NM TO RW7. TEMPORARY CRANE 706FT MSL 1.07NM WEST OF RWY 7 (2026-AEA-8995-OE).\n2612071307-2703051307EST",
+       "classification": "FDC",
+       "accountId": "FDC",
+       "lastUpdated": "2026-12-07T13:08:00Z",
+       "icaoLocation": "KROC",
+       "radius": "005"
+      },
+      "notamTranslation": [
+       {
+        "type": "LOCAL_FORMAT",
+        "simpleText": "!FDC 6/1434 ROC IAP FREDERICK DOUGLASS/GREATER ROCHESTER INTL, ROCHESTER, NY.\nRNAV (GPS) RWY 7, AMDT 1B...\nLP MDA 1020/HAT 473 ALL CATS. VISIBILITY CAT C/D 1 3/8. VDP 1.35NM TO RW7. TEMPORARY CRANE 706FT MSL 1.07NM WEST OF RWY 7 (2026-AEA-8995-OE).\n2612071307-2703051307EST"
+       },
+       {
+        "type": "ICAO",
+        "formattedText": "Q) KZOB/QPIXX/I/NBO/A/000/999/4307N07740W005\nA) KROC\nB) 2612012009\nC) 2707131957EST\nE) ROC FREDERICK DOUGLASS/GREATER ROCHESTER INTL, ROCHESTER, NY.\nRNAV (GPS) RWY 7, AMDT 1B...\nLP MDA 1020/HAT 473 ALL CATS. VISIBILITY CAT C/D 1 3/8. VDP 1.35NM TO RW7. TEMPORARY CRANE 706FT MSL 1.07NM WEST OF RWY 7 (2026-AEA-8995-OE)."
+       }
+      ]
+     }
+    },
+    "geometry": {
+     "type": "GeometryCollection",
+     "geometries": [
+      {
+       "type": "Point",
+       "coordinates": [
+        -77.6718692777778,
+        43.1191421111111
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "type": "Feature",
+    "properties": {
+     "coreNOTAMData": {
+      "notamEvent": {
+       "scenario": "5000"
+      },
+      "notam": {
+       "id": "NMS_ID_1796648385998000",
+       "series": "M",
+       "number": "M4030/26",
+       "year": "2026",
+       "type": "R",
+       "issued": "2026-12-07T12:59:00Z",
+       "affectedFir": "EDXX",
+       "selectionCode": "QORLT",
+       "traffic": "IV",
+       "purpose": "M",
+       "scope": "E",
+       "minimumFl": "000",
+       "maximumFl": "999",
+       "location": "EDWW",
+       "effectiveStart": "2026-12-07T12:58:00Z",
+       "effectiveEnd": "2026-12-09T23:59:00Z",
+       "estimated": "True",
+       "text": "SAR DETACHMENT NOERVENICH NOT AVBL.",
+       "classification": "MIL",
+       "accountId": "ETCZYOYX",
+       "lastUpdated": "2026-12-07T13:00:00Z",
+       "icaoLocation": "EDWW",
+       "coordinates": "5123N01018E",
+       "radius": "999"
+      },
+      "notamTranslation": [
+       {
+        "type": "ICAO",
+        "formattedText": "M4030/26 NOTAMR M3628/26\r\nQ) EDXX/QORLT/IV/M  /E /000/999/5123N01018E999\r\nA) EDWW EDMM EDGG B) 2612071258 C) 2612092359 EST\r\nE) SAR DETACHMENT NOERVENICH NOT AVBL."
+       }
+      ]
+     }
+    },
+    "geometry": {
+     "type": "GeometryCollection",
+     "geometries": [
+      {
+       "type": "Point",
+       "coordinates": [
+        10.3,
+        51.38333333333333
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "type": "Feature",
+    "properties": {
+     "coreNOTAMData": {
+      "notamEvent": {
+       "scenario": "982"
+      },
+      "notam": {
+       "id": "NMS_ID_1796649151687000",
+       "series": "B",
+       "number": "B6253/26",
+       "year": "2026",
+       "type": "R",
+       "issued": "2026-12-07T13:12:00.000Z",
+       "affectedFir": "EPWW",
+       "selectionCode": "QFAXX",
+       "traffic": "IV",
+       "purpose": "NBO",
+       "scope": "A ",
+       "minimumFl": "000",
+       "maximumFl": "999",
+       "location": "EPPW",
+       "effectiveStart": "2026-12-07T13:12:00.000Z",
+       "effectiveEnd": "PERM",
+       "text": "AD OPEN",
+       "classification": "INTL",
+       "accountId": "EPWWYNYX",
+       "lastUpdated": "2026-12-07T13:12:00.000Z",
+       "icaoLocation": "EPPW",
+       "coordinates": "5223N01751E",
+       "radius": "5"
+      },
+      "notamTranslation": [
+       {
+        "type": "ICAO",
+        "formattedText": "B6253/26 NOTAMR B6227/26\r\nQ) EPWW/QFAXX/IV/NBO/A /000/999/5223N01751E005\r\nA) EPPW B) 2612071312 C) PERM\r\nE) AD OPEN"
+       }
+      ]
+     }
+    },
+    "geometry": {
+     "type": "GeometryCollection",
+     "geometries": [
+      {
+       "type": "Polygon",
+       "coordinates": [
+        [
+         [
+          17.852222,
+          52.46235099530945
+         ],
+         [
+          17.87592910882912,
+          52.46108487563765
+         ],
+         [
+          17.898911905967616,
+          52.45732520161933
+         ],
+         [
+          17.920468571268998,
+          52.45118682672916
+         ],
+         [
+          17.939941525057755,
+          52.4428572080817
+         ],
+         [
+          17.956737721767812,
+          52.43259059579647
+         ],
+         [
+          17.970346833648442,
+          52.420700167182424
+         ],
+         [
+          17.98035675245965,
+          52.40754836190144
+         ],
+         [
+          17.986465939321192,
+          52.393535729908756
+         ],
+         [
+          17.988492269078208,
+          52.37908864790048
+         ],
+         [
+          17.98637813964668,
+          52.36464629107441
+         ],
+         [
+          17.98019174291527,
+          52.35064726471119
+         ],
+         [
+          17.97012451661847,
+          52.33751630449151
+         ],
+         [
+          17.956484911789428,
+          52.32565144617608
+         ],
+         [
+          17.93968871467525,
+          52.31541204528946
+         ],
+         [
+          17.92024625321576,
+          52.30710799704426
+         ],
+         [
+          17.89874689525962,
+          52.30099046737419
+         ],
+         [
+          17.87584130839511,
+          52.29724439912496
+         ],
+         [
+          17.852222,
+          52.29598300469051
+         ],
+         [
+          17.828602691604893,
+          52.29724439912496
+         ],
+         [
+          17.805697104740386,
+          52.30099046737419
+         ],
+         [
+          17.784197746784244,
+          52.30710799704426
+         ],
+         [
+          17.764755285324753,
+          52.31541204528946
+         ],
+         [
+          17.747959088210575,
+          52.32565144617608
+         ],
+         [
+          17.734319483381533,
+          52.33751630449151
+         ],
+         [
+          17.724252257084732,
+          52.35064726471119
+         ],
+         [
+          17.718065860353324,
+          52.36464629107441
+         ],
+         [
+          17.715951730921795,
+          52.37908864790048
+         ],
+         [
+          17.71797806067881,
+          52.393535729908756
+         ],
+         [
+          17.724087247540353,
+          52.40754836190144
+         ],
+         [
+          17.73409716635156,
+          52.420700167182424
+         ],
+         [
+          17.747706278232187,
+          52.43259059579647
+         ],
+         [
+          17.764502474942248,
+          52.4428572080817
+         ],
+         [
+          17.783975428731004,
+          52.45118682672916
+         ],
+         [
+          17.805532094032387,
+          52.45732520161933
+         ],
+         [
+          17.828514891170883,
+          52.46108487563765
+         ],
+         [
+          17.852222,
+          52.46235099530945
+         ]
+        ]
+       ]
+      }
+     ]
+    }
+   }
+  ]
+ }
+}

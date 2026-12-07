@@ -336,4 +336,33 @@ class SyncTest {
         assertEquals(2, nms.fullLoads)
         assertEquals(2, store.count())
     }
+
+    @Test
+    fun changesKeepCrossOversAndDropCanceledNotams() {
+        // The full load gives the FDC NOTAM a cross-over NOTAM
+        clock.now = Instant.parse("2026-12-01T12:00:00Z")
+        nms.fullLoad = resource("synthetic-aixm.xml")
+        syncer.runOnce()
+        assertEquals("A1234/26", apiNotams("TTN").single()["xoverNotamID"])
+
+        // A change poll updates it, without a cross-over NOTAM, as NMS sends them
+        fun change(text: String, extra: String = "") = """{"status":"Success","data":{"geojson":[{"type":"Feature",
+            "properties":{"coreNOTAMData":{"notam":{"id":"NMS_ID_1796329120632893","number":"6/3003","year":"2026",
+            "issued":"2026-11-20T13:55:00Z","location":"TTN","effectiveStart":"2026-11-20T14:00:00Z",
+            "effectiveEnd":"2027-01-15T23:59:00Z","text":"$text","classification":"FDC","accountId":"FDC",
+            "lastUpdated":"${clock.now}","icaoLocation":"KTTN"$extra}}}}]}}"""
+        clock.now = clock.now.plus(Duration.ofMinutes(5))
+        nms.changes = change("IAP TRENTON MERCER, TRENTON, NJ. AMDT 3")
+        syncer.runOnce()
+        val updated = apiNotams("TTN").single()
+        assertEquals("IAP TRENTON MERCER, TRENTON, NJ. AMDT 3", updated["text"])
+        assertEquals("A1234/26", updated["xoverNotamID"], "a change poll blanked the cross-over NOTAM")
+
+        // Then it's canceled, and goes
+        clock.now = clock.now.plus(Duration.ofMinutes(5))
+        nms.changes = change("IAP TRENTON MERCER, TRENTON, NJ. AMDT 3",
+            ",\"cancelationDate\":\"${clock.now.minus(Duration.ofMinutes(1))}\"")
+        syncer.runOnce()
+        assertTrue(apiNotams("TTN").isEmpty())
+    }
 }
