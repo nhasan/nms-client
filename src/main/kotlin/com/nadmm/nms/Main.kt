@@ -16,6 +16,7 @@ fun main(args: Array<String>) {
         log.error(e.message)
         exitProcess(2)
     }
+    Logging.configure(config.logLevel, config.logDir)
     log.info("Starting with {}", config)
 
     val store = NotamStore(config.dbUrl, config.dbUser, config.dbPassword)

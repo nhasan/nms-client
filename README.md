@@ -51,12 +51,33 @@ Its own state, when it last polled and last loaded everything, is in the
 | `DB_USER` | `postgres` | |
 | `DB_PASSWORD` | | |
 | `NMS_SKIP_LOCATIONS` | | Locations, FAA or ICAO and comma-separated, whose NOTAMs are left out. For staging: `JFK,PHX,ZAB,PND,HCT` |
+| `NMS_LOG_LEVEL` | `INFO` | `TRACE`, `DEBUG`, `INFO`, `WARN` or `ERROR` |
+| `NMS_LOG_DIR` | | A folder for log files, as well as the console |
 
 NMS staging uses some airports for testing: on 2026-12-12 JFK held about
 1,600 NOTAMs, nearly all made up ("RWY 04R AUTOMATED TEST TEXT", runway
 closures for every kind of exception, rocket launches), and PHX, ZAB, PND and
 HCT held more. Fed from staging, skip them, so pilots don't see them; NOTAMs
 already stored there are removed at the next run. Production needs no skips.
+
+## Logging
+
+Each sync logs one line at `INFO`: what it did, what it removed, the NOTAMs
+held after it and how long it took.
+
+```
+… INFO Syncer - Changes since 2026-12-12T03:50:24Z: 75 changed, 75 stored; removed 18 ended; 67,420 held; took 1.4 s
+… INFO Syncer - Full load (none yet): 79,988 stored, 70 unreadable; removed 9,296 ended and 3,279 at skipped locations; 67,391 held; took 24.3 s
+```
+
+`DEBUG` adds each NOTAM a change poll brings, leaves out or removes, by number
+and location, and each request to NMS with its status and time; a full load
+removes thousands, so expect a long log the day it runs. Token renewals,
+retries and failures are logged at every level.
+
+Logs go to the console, which Docker keeps. With `NMS_LOG_DIR`, they also go
+to `nms-client.log` there, rolled over daily (UTC) and at 10 MB; the old files
+are compressed and kept 30 days, 200 MB at most.
 
 `nms-client --once` syncs once and exits, failing if the sync does: handy for
 trying new credentials.
@@ -77,6 +98,14 @@ out of git:
     container_name: nms
     restart: always
     env_file: ./nms-client/nms.env
+    volumes:
+      # With NMS_LOG_DIR=/app/logs; the image runs as nobody, who must be
+      # able to write there
+      - ./nms-client/logs:/app/logs
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
     depends_on:
       - postgres
     networks:

@@ -219,7 +219,17 @@ class NmsClient(
             if (!wait.isNegative) Thread.sleep(wait.toMillis())
             lastRequest = clock.instant()
         }
-        return http.send(request, handler)
+        val started = System.nanoTime()
+        val response = http.send(request, handler)
+        log.debug("{} {}{} answered {} in {} ms", request.method(), request.uri().host, loggedPath(request.uri()),
+            response.statusCode(), (System.nanoTime() - started) / 1_000_000)
+        return response
+    }
+
+    /** [uri]'s path and query, without the content token, which fetches a full load */
+    private fun loggedPath(uri: URI): String {
+        val path = uri.rawPath.replace(Regex("(/content/)[^/]+"), "$1…")
+        return if (uri.rawQuery != null) "$path?${uri.rawQuery}" else path
     }
 
     private fun check(response: HttpResponse<*>, allowRedirect: Boolean = false) {

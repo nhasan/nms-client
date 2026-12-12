@@ -1,8 +1,11 @@
 package com.nadmm.nms
 
+import java.nio.file.Path
 import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 
 class ConfigTest {
     private val required = mapOf("NMS_CLIENT_ID" to "id", "NMS_CLIENT_SECRET" to "secret", "DB_PASSWORD" to "pw")
@@ -34,5 +37,18 @@ class ConfigTest {
         assertEquals(emptySet(), Config.fromEnvironment(required).skipLocations)
         val config = Config.fromEnvironment(required + ("NMS_SKIP_LOCATIONS" to "jfk, PHX,,KZAB "))
         assertEquals(setOf("JFK", "PHX", "KZAB"), config.skipLocations)
+    }
+
+    @Test
+    fun logging() {
+        val defaults = Config.fromEnvironment(required)
+        assertEquals("INFO", defaults.logLevel)
+        assertNull(defaults.logDir)
+        val config = Config.fromEnvironment(required + mapOf("NMS_LOG_LEVEL" to " debug", "NMS_LOG_DIR" to "/app/logs"))
+        assertEquals("DEBUG", config.logLevel)
+        assertEquals(Path.of("/app/logs"), config.logDir)
+        assertFailsWith<IllegalStateException> {
+            Config.fromEnvironment(required + ("NMS_LOG_LEVEL" to "verbose"))
+        }
     }
 }

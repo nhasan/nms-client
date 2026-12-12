@@ -1,5 +1,6 @@
 package com.nadmm.nms
 
+import java.nio.file.Path
 import java.time.Duration
 
 /**
@@ -27,10 +28,15 @@ data class Config(
      * test airports, whose NOTAMs aren't real.
      */
     val skipLocations: Set<String> = emptySet(),
+    /** TRACE, DEBUG, INFO, WARN or ERROR */
+    val logLevel: String = "INFO",
+    /** Where to write log files as well as to the console, or null for the console only */
+    val logDir: Path? = null,
 ) {
     override fun toString() =
         "Config(baseUrl=$baseUrl, clientId=${clientId.take(4)}…, pollInterval=$pollInterval, " +
-            "fullLoadInterval=$fullLoadInterval, dbUrl=$dbUrl, dbUser=$dbUser, skipLocations=$skipLocations)"
+            "fullLoadInterval=$fullLoadInterval, dbUrl=$dbUrl, dbUser=$dbUser, skipLocations=$skipLocations, " +
+            "logLevel=$logLevel, logDir=$logDir)"
 
     companion object {
         const val PRODUCTION_URL = "https://api-nms.aim.faa.gov"
@@ -38,6 +44,7 @@ data class Config(
         // NMS production's limits: a change poll every 3 minutes, a full load a day
         private const val MIN_POLL_MINUTES = 3L
         private const val MIN_FULL_LOAD_HOURS = 24L
+        private val LOG_LEVELS = listOf("TRACE", "DEBUG", "INFO", "WARN", "ERROR")
 
         fun fromEnvironment(env: Map<String, String> = System.getenv()): Config {
             fun required(name: String) = env[name]?.takeIf { it.isNotBlank() }
@@ -58,6 +65,10 @@ data class Config(
                     .map { it.trim().uppercase() }
                     .filter { it.isNotEmpty() }
                     .toSet(),
+                logLevel = (env["NMS_LOG_LEVEL"]?.trim()?.uppercase()?.ifEmpty { null } ?: "INFO").also {
+                    check(it in LOG_LEVELS) { "Set NMS_LOG_LEVEL to one of ${LOG_LEVELS.joinToString()}, not $it" }
+                },
+                logDir = env["NMS_LOG_DIR"]?.trim()?.ifEmpty { null }?.let { Path.of(it) },
             )
         }
     }

@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "com.nadmm"
-version = "1.0.0"
+version = "1.1.0"
 
 repositories {
     mavenCentral()
@@ -18,12 +18,11 @@ kotlin {
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation("org.postgresql:postgresql:42.7.5")
-    implementation("org.slf4j:slf4j-api:2.0.16")
-    runtimeOnly("org.slf4j:slf4j-simple:2.0.16")
+    implementation("org.slf4j:slf4j-api:2.0.19")
+    implementation("ch.qos.logback:logback-classic:1.6.8")
 
     testImplementation(kotlin("test"))
     testImplementation("io.zonky.test:embedded-postgres:2.1.0")
-    testRuntimeOnly("org.slf4j:slf4j-simple:2.0.16")
 }
 
 application {
