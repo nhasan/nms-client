@@ -91,30 +91,15 @@ trying new credentials.
 docker build -t pr0t0n/nms-client-flightintel .
 ```
 
-In the server's `docker-compose.yml`, with the settings in an env file kept
-out of git:
+The image is on Docker Hub as `pr0t0n/nms-client-flightintel`, tagged with
+the version and `latest`.
 
-```yaml
-  nms:
-    image: pr0t0n/nms-client-flightintel
-    container_name: nms
-    restart: always
-    env_file: ./nms-client/nms.env
-    volumes:
-      # With NMS_LOG_DIR=/app/logs; the image runs as nobody, who must be
-      # able to write there
-      - ./nms-client/logs:/app/logs
-    logging:
-      options:
-        max-size: 10m
-        max-file: "3"
-    depends_on:
-      - postgres
-    networks:
-      - flightintel-net
-```
-
-Stop fns-client's `notams` container first: the two would both write the table.
+[`deploy/docker-compose.yml`](deploy/docker-compose.yml) is a copy of the
+compose file that runs it on api.flightintel.com, in its `nms` service, beside
+Postgres, FlightIntel-api and the rest. Its settings are in
+`nms-client/nms.env` there, kept out of git. With `NMS_LOG_DIR=/app/logs`, the
+`nms-client/logs` folder it mounts must be writable by `nobody`, whom the
+image runs as.
 
 ## Columns
 

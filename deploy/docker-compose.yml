@@ -1,0 +1,99 @@
+# The docker-compose.yml that runs FlightIntel's server, api.flightintel.com,
+# from ~/sw/containers there: Postgres, this nms-client, the D-ATIS client,
+# the SWAG reverse proxy and FlightIntel-api. A copy, kept here for reference;
+# change the server's file and copy it back.
+#
+# It holds no secrets. They're in the files it names, which stay on the
+# server and out of git: postgres/postgres.env, nms-client/nms.env,
+# tdes-client/tdesClient.conf, flightintel-api/ (the API's config) and
+# swag/ (including the Cloudflare credentials for certificates).
+
+#version: '3.7'
+
+services:
+  postgres:
+    image: postgres:latest
+    container_name: postgres
+    restart: always
+    env_file:
+      - ./postgres/postgres.env
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./postgres/data:/var/lib/postgresql/data
+      # copy the sql script to create tables
+      - ./postgres/initdb.d:/docker-entrypoint-initdb.d
+    networks:
+      - flightintel-net
+
+  nms:
+    image: pr0t0n/nms-client-flightintel
+    container_name: nms
+    restart: always
+    env_file: ./nms-client/nms.env
+    volumes:
+      - ./nms-client/logs:/app/logs
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+    depends_on:
+      - postgres
+    networks:
+      - flightintel-net
+
+  atis:
+    image: pr0t0n/tdes-client-flightintel
+    container_name: atis
+    restart: always
+    volumes:
+      - ./tdes-client/tdesClient.conf:/app/tdesClient.conf
+      - ./tdes-client/log4j.properties:/app/log4j.properties:ro
+      - ./tdes-client/logs:/app/logs
+    depends_on:
+      - postgres
+    networks:
+      - flightintel-net
+
+  swag:
+    image: lscr.io/linuxserver/swag
+    container_name: swag
+    cap_add:
+      - NET_ADMIN
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Americas/New_York
+      - URL=flightintel.com
+      - SUBDOMAINS=wildcard
+      - VALIDATION=dns
+      - DNSPLUGIN=cloudflare
+    volumes:
+      - ./swag:/config
+    ports:
+      - 443:443
+      - 80:80
+    restart: unless-stopped
+    depends_on:
+      - flightintel-api
+    networks:
+      - flightintel-net
+
+  flightintel-api:
+    image: pr0t0n/flightintel-api
+    container_name: flightintel-api
+    restart: always
+    volumes:
+      - ./flightintel-api:/app/config
+    depends_on:
+      - postgres
+    networks:
+      - flightintel-net
+
+networks:
+  flightintel-net:
+    external: true
