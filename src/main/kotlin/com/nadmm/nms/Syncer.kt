@@ -25,6 +25,8 @@ class Syncer(
     private val store: NotamStore,
     private val fullLoadInterval: Duration,
     private val clock: Clock = Clock.systemUTC(),
+    /** Locations, FAA or ICAO, whose NOTAMs are left out */
+    private val skipLocations: Set<String> = emptySet(),
 ) {
     private val log = LoggerFactory.getLogger(Syncer::class.java)
     private val aixm = AixmParser()
@@ -54,7 +56,15 @@ class Syncer(
         }
         val removed = store.deleteOld(clock.instant())
         if (removed > 0) log.info("Removed {} ended NOTAMs", removed)
+        // Those stored before a location was skipped
+        if (skipLocations.isNotEmpty()) {
+            val skipped = store.deleteAt(skipLocations)
+            if (skipped > 0) log.info("Removed {} NOTAMs at skipped locations", skipped)
+        }
     }
+
+    private fun isSkipped(notam: Notam) =
+        notam.location?.uppercase() in skipLocations || notam.icaoLocation?.uppercase() in skipLocations
 
     private fun plan(state: NotamStore.SyncState, now: Instant): Plan {
         val lastFull = state.lastFullLoad
@@ -86,17 +96,22 @@ class Syncer(
 
     private fun fullLoad(startedAt: Instant) {
         lastFullLoadAttempt = startedAt
-        var skipped = 0
+        var unreadable = 0
+        var leftOut = 0
         val count = client.fullLoad().use { input ->
-            store.replaceAll({ sink -> skipped = aixm.parse(input, sink) }, startedAt, clock.instant())
+            store.replaceAll({ sink ->
+                unreadable = aixm.parse(input) { notam -> if (isSkipped(notam)) leftOut++ else sink(notam) }
+            }, startedAt, clock.instant())
         }
-        log.info("Full load stored {} NOTAMs{}", count, if (skipped > 0) ", skipped $skipped unreadable" else "")
+        log.info("Full load stored {} NOTAMs{}{}", count,
+            if (unreadable > 0) ", skipped $unreadable unreadable" else "",
+            if (leftOut > 0) ", left out $leftOut at skipped locations" else "")
     }
 
     private fun changesSince(since: Instant, startedAt: Instant) {
         // A little overlap, so a NOTAM updated as the last poll ran isn't missed;
         // seeing one twice does no harm. NMS suggests a minute.
-        val notams = geoJson.parse(client.changesSince(since.minus(OVERLAP)))
+        val notams = geoJson.parse(client.changesSince(since.minus(OVERLAP))).filterNot(::isSkipped)
         val changed = store.upsert(notams, startedAt, clock.instant())
         log.info("{} changed NOTAMs since {}, {} stored", notams.size, since, changed)
     }

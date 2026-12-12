@@ -22,10 +22,15 @@ data class Config(
     val dbUrl: String,
     val dbUser: String,
     val dbPassword: String,
+    /**
+     * Locations, FAA or ICAO, whose NOTAMs are left out, such as staging's
+     * test airports, whose NOTAMs aren't real.
+     */
+    val skipLocations: Set<String> = emptySet(),
 ) {
     override fun toString() =
         "Config(baseUrl=$baseUrl, clientId=${clientId.take(4)}…, pollInterval=$pollInterval, " +
-            "fullLoadInterval=$fullLoadInterval, dbUrl=$dbUrl, dbUser=$dbUser)"
+            "fullLoadInterval=$fullLoadInterval, dbUrl=$dbUrl, dbUser=$dbUser, skipLocations=$skipLocations)"
 
     companion object {
         const val PRODUCTION_URL = "https://api-nms.aim.faa.gov"
@@ -48,6 +53,11 @@ data class Config(
                 dbUrl = env["DB_URL"] ?: "jdbc:postgresql://postgres:5432/postgres",
                 dbUser = env["DB_USER"] ?: "postgres",
                 dbPassword = required("DB_PASSWORD"),
+                skipLocations = env["NMS_SKIP_LOCATIONS"].orEmpty()
+                    .split(',', ' ')
+                    .map { it.trim().uppercase() }
+                    .filter { it.isNotEmpty() }
+                    .toSet(),
             )
         }
     }

@@ -24,6 +24,7 @@ fun main(args: Array<String>) {
         NmsClient(config.baseUrl, config.clientId, config.clientSecret),
         store,
         config.fullLoadInterval,
+        skipLocations = config.skipLocations,
     )
 
     if ("--once" in args) {

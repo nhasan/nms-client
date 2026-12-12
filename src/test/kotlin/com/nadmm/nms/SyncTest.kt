@@ -228,6 +228,35 @@ class SyncTest {
     }
 
     @Test
+    fun skippedLocationsAreLeftOut() {
+        // Skipped by its ICAO location, as ZBW is here, or its FAA one, as JFK
+        val client = NmsClient(nms.url, "id", "secret", clock, Duration.ZERO, Duration.ofMillis(10))
+        val skipping = Syncer(client, store, Duration.ofHours(24), clock, skipLocations = setOf("KZBW", "JFK"))
+        nms.fullLoad = resource("nms-aixm-initial-load.xml")
+        skipping.runOnce()
+        assertEquals(1, store.count())
+        assertTrue(apiNotams("ZBW").isEmpty())
+        assertEquals(1, apiNotams("8WC").size)
+
+        // One stored before its location was skipped goes at the next run
+        connection().use { conn ->
+            conn.createStatement().execute(
+                "insert into notams (fnsid, notamtext, status, locationdesignator) values (1, 'TEST', 'ACTIVE', 'JFK')"
+            )
+        }
+        clock.now = clock.now.plus(Duration.ofMinutes(5))
+        skipping.runOnce()
+        assertNull(text(1))
+
+        // Nor are changes at a skipped location stored
+        clock.now = clock.now.plus(Duration.ofMinutes(5))
+        nms.changes = resource("nms-geojson-response.json").decodeToString()
+        skipping.runOnce()
+        assertTrue(apiNotams("ZBW").isEmpty())
+        assertEquals(1, store.count())
+    }
+
+    @Test
     fun fullLoadAgainAfterAGapOrADay() {
         nms.fullLoad = resource("nms-aixm-initial-load.xml")
         syncer.runOnce()

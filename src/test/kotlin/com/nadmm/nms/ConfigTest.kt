@@ -28,4 +28,11 @@ class ConfigTest {
         val config = Config.fromEnvironment(required + ("NMS_BASE_URL" to Config.STAGING_URL + "/"))
         assertEquals("https://api-staging.cgifederal-aim.com", config.baseUrl)
     }
+
+    @Test
+    fun skipLocations() {
+        assertEquals(emptySet(), Config.fromEnvironment(required).skipLocations)
+        val config = Config.fromEnvironment(required + ("NMS_SKIP_LOCATIONS" to "jfk, PHX,,KZAB "))
+        assertEquals(setOf("JFK", "PHX", "KZAB"), config.skipLocations)
+    }
 }
