@@ -1,3 +1,22 @@
+/*
+ * FlightIntel for Pilots
+ *
+ * Copyright 2026 Nadeem Hasan <nhasan@nadmm.com>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
 package com.nadmm.nms
 
 import java.nio.file.Path
@@ -47,6 +66,9 @@ class ConfigTest {
         val config = Config.fromEnvironment(required + mapOf("NMS_LOG_LEVEL" to " debug", "NMS_LOG_DIR" to "/app/logs"))
         assertEquals("DEBUG", config.logLevel)
         assertEquals(Path.of("/app/logs"), config.logDir)
+        assertEquals(14, defaults.logKeepDays)
+        assertEquals(7, Config.fromEnvironment(required + ("NMS_LOG_KEEP_DAYS" to "7")).logKeepDays)
+        assertEquals(1, Config.fromEnvironment(required + ("NMS_LOG_KEEP_DAYS" to "0")).logKeepDays)
         assertFailsWith<IllegalStateException> {
             Config.fromEnvironment(required + ("NMS_LOG_LEVEL" to "verbose"))
         }

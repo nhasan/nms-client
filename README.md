@@ -53,6 +53,7 @@ Its own state, when it last polled and last loaded everything, is in the
 | `NMS_SKIP_LOCATIONS` | | Locations, FAA or ICAO and comma-separated, whose NOTAMs are left out. For staging: `JFK,PHX,ZAB,PND,HCT` |
 | `NMS_LOG_LEVEL` | `INFO` | `TRACE`, `DEBUG`, `INFO`, `WARN` or `ERROR` |
 | `NMS_LOG_DIR` | | A folder for log files, as well as the console |
+| `NMS_LOG_KEEP_DAYS` | 14 | Days of rotated log files to keep; older ones are deleted |
 
 NMS staging uses some airports for testing: on 2026-12-12 JFK held about
 1,600 NOTAMs, nearly all made up ("RWY 04R AUTOMATED TEST TEXT", runway
@@ -76,8 +77,9 @@ removes thousands, so expect a long log the day it runs. Token renewals,
 retries and failures are logged at every level.
 
 Logs go to the console, which Docker keeps. With `NMS_LOG_DIR`, they also go
-to `nms-client.log` there, rolled over daily (UTC) and at 10 MB; the old files
-are compressed and kept 30 days, 200 MB at most.
+to `nms-client.log` there, rolled over daily (UTC) and at 10 MB. The old files
+are compressed, and those older than `NMS_LOG_KEEP_DAYS` are deleted as the log
+rolls over and when nms-client starts; they take 200 MB at most.
 
 `nms-client --once` syncs once and exits, failing if the sync does: handy for
 trying new credentials.

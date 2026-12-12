@@ -1,3 +1,22 @@
+/*
+ * FlightIntel for Pilots
+ *
+ * Copyright 2026 Nadeem Hasan <nhasan@nadmm.com>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
 package com.nadmm.nms
 
 import ch.qos.logback.classic.Level
@@ -21,9 +40,10 @@ object Logging {
     /**
      * Logs at [level], and when [dir] is given, also to [FILE_NAME] there. It
      * rolls over daily (UTC) and at 10 MB, compressing the old files, and
-     * keeps 30 days of them, at most 200 MB in all.
+     * keeps [keepDays] days of them, at most 200 MB in all. Older ones are
+     * deleted as it rolls over, and when it starts.
      */
-    fun configure(level: String, dir: Path?) {
+    fun configure(level: String, dir: Path?, keepDays: Int = Config.DEFAULT_LOG_KEEP_DAYS) {
         val context = LoggerFactory.getILoggerFactory() as LoggerContext
         val root = context.getLogger(Logger.ROOT_LOGGER_NAME)
         root.level = Level.toLevel(level, Level.INFO)
@@ -46,7 +66,8 @@ object Logging {
             setParent(appender)
             fileNamePattern = dir.resolve("nms-client.%d{yyyy-MM-dd,UTC}.%i.log.gz").toString()
             setMaxFileSize(FileSize.valueOf("10MB"))
-            maxHistory = 30
+            maxHistory = keepDays
+            isCleanHistoryOnStart = true
             setTotalSizeCap(FileSize.valueOf("200MB"))
             start()
         }
