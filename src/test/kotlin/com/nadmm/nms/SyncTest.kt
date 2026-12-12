@@ -1,5 +1,28 @@
+/*
+ * FlightIntel for Pilots
+ *
+ * Copyright 2026 Nadeem Hasan <nhasan@nadmm.com>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
 package com.nadmm.nms
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres
@@ -15,6 +38,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Base64
 import java.util.zip.GZIPOutputStream
+import org.slf4j.LoggerFactory
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -254,6 +278,33 @@ class SyncTest {
         skipping.runOnce()
         assertTrue(apiNotams("ZBW").isEmpty())
         assertEquals(1, store.count())
+    }
+
+    @Test
+    fun eachRunLogsASummaryAndAtDebugEachNotam() {
+        val logger = LoggerFactory.getLogger(Syncer::class.java) as Logger
+        val events = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(events)
+        try {
+            nms.fullLoad = resource("nms-aixm-initial-load.xml")
+            syncer.runOnce()
+            val full = events.list.single { it.level == Level.INFO }.formattedMessage
+            assertTrue(Regex("""^Full load \(none yet\): 2 stored; removed 0 ended; 2 held; took \d+\.\d s$""").matches(full), full)
+
+            // At debug level, the NOTAMs a change poll brings
+            events.list.clear()
+            logger.level = Level.DEBUG
+            clock.now = clock.now.plus(Duration.ofMinutes(5))
+            nms.changes = resource("nms-geojson-response.json").decodeToString()
+            syncer.runOnce()
+            val changed = events.list.filter { it.level == Level.DEBUG }.map { it.formattedMessage }
+            assertTrue(changed.any { it.startsWith("Changed: 08/430 at 8WC, updated ") }, changed.toString())
+            val poll = events.list.single { it.level == Level.INFO }.formattedMessage
+            assertTrue(poll.startsWith("Changes since ") && poll.contains(": 2 changed, "), poll)
+        } finally {
+            logger.detachAppender(events)
+            logger.level = null
+        }
     }
 
     @Test

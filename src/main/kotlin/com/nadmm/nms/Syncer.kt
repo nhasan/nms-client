@@ -1,9 +1,29 @@
+/*
+ * FlightIntel for Pilots
+ *
+ * Copyright 2026 Nadeem Hasan <nhasan@nadmm.com>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
 package com.nadmm.nms
 
 import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.util.Locale
 
 /**
  * Keeps the `notams` table in step with NMS: a full load when there's none
@@ -41,26 +61,38 @@ class Syncer(
         data class Wait(val reason: String) : Plan
     }
 
+    /**
+     * One sync, logged as a line that says what it did, what it removed,
+     * how many NOTAMs are held after it and how long it took. At debug
+     * level, each NOTAM changed, left out or removed is logged too.
+     */
     fun runOnce() {
+        val started = System.nanoTime()
         val startedAt = clock.instant()
-        when (val plan = plan(store.syncState(), startedAt)) {
-            is Plan.Full -> {
-                log.info("Full load: {}", plan.reason)
-                fullLoad(startedAt)
-            }
+        val done = when (val plan = plan(store.syncState(), startedAt)) {
+            is Plan.Full -> "Full load (${plan.reason}): " + fullLoad(startedAt)
             is Plan.Changes -> {
                 plan.warning?.let { log.warn(it) }
-                changesSince(plan.since, startedAt)
+                "Changes since ${plan.since}: " + changesSince(plan.since, startedAt)
             }
-            is Plan.Wait -> log.warn(plan.reason)
+            is Plan.Wait -> {
+                log.warn(plan.reason)
+                "Nothing synced"
+            }
         }
-        val removed = store.deleteOld(clock.instant())
-        if (removed > 0) log.info("Removed {} ended NOTAMs", removed)
+        val ended = store.deleteOld(clock.instant())
+        logRemoved("ended", ended)
         // Those stored before a location was skipped
-        if (skipLocations.isNotEmpty()) {
-            val skipped = store.deleteAt(skipLocations)
-            if (skipped > 0) log.info("Removed {} NOTAMs at skipped locations", skipped)
-        }
+        val skipped = if (skipLocations.isEmpty()) emptyList() else store.deleteAt(skipLocations)
+        logRemoved("at a skipped location", skipped)
+
+        val removed = "removed ${count(ended.size)} ended" +
+            if (skipped.isNotEmpty()) " and ${count(skipped.size)} at skipped locations" else ""
+        log.info("{}; {}; {} held; took {}", done, removed, count(store.count()), seconds(System.nanoTime() - started))
+    }
+
+    private fun logRemoved(why: String, removed: List<NotamStore.Removed>) {
+        if (log.isDebugEnabled) removed.forEach { log.debug("Removed, {}: {} at {}", why, it.notamId, it.location) }
     }
 
     private fun isSkipped(notam: Notam) =
@@ -94,27 +126,41 @@ class Syncer(
     // Never more often than NMS allows
     private val interval: Duration = maxOf(fullLoadInterval, MIN_FULL_LOAD_SPACING)
 
-    private fun fullLoad(startedAt: Instant) {
+    /** Says what it stored */
+    private fun fullLoad(startedAt: Instant): String {
         lastFullLoadAttempt = startedAt
         var unreadable = 0
         var leftOut = 0
-        val count = client.fullLoad().use { input ->
+        val stored = client.fullLoad().use { input ->
             store.replaceAll({ sink ->
                 unreadable = aixm.parse(input) { notam -> if (isSkipped(notam)) leftOut++ else sink(notam) }
             }, startedAt, clock.instant())
         }
-        log.info("Full load stored {} NOTAMs{}{}", count,
-            if (unreadable > 0) ", skipped $unreadable unreadable" else "",
-            if (leftOut > 0) ", left out $leftOut at skipped locations" else "")
+        return "${count(stored)} stored" +
+            (if (unreadable > 0) ", ${count(unreadable)} unreadable" else "") +
+            (if (leftOut > 0) ", ${count(leftOut)} left out at skipped locations" else "")
     }
 
-    private fun changesSince(since: Instant, startedAt: Instant) {
+    /** Says what it stored */
+    private fun changesSince(since: Instant, startedAt: Instant): String {
         // A little overlap, so a NOTAM updated as the last poll ran isn't missed;
         // seeing one twice does no harm. NMS suggests a minute.
-        val notams = geoJson.parse(client.changesSince(since.minus(OVERLAP))).filterNot(::isSkipped)
-        val changed = store.upsert(notams, startedAt, clock.instant())
-        log.info("{} changed NOTAMs since {}, {} stored", notams.size, since, changed)
+        val (leftOut, notams) = geoJson.parse(client.changesSince(since.minus(OVERLAP))).partition(::isSkipped)
+        if (log.isDebugEnabled) {
+            notams.forEach {
+                log.debug("Changed: {} at {}, updated {}{}", it.notamId, it.location, it.updated,
+                    if (it.status == Notam.Status.CANCELLED) ", cancelling" else "")
+            }
+            leftOut.forEach { log.debug("Left out: {} at {}", it.notamId, it.location) }
+        }
+        val stored = store.upsert(notams, startedAt, clock.instant())
+        return "${count(notams.size)} changed, ${count(stored)} stored" +
+            if (leftOut.isNotEmpty()) ", ${count(leftOut.size)} left out at skipped locations" else ""
     }
+
+    private fun count(n: Int) = String.format(Locale.US, "%,d", n)
+
+    private fun seconds(nanos: Long) = String.format(Locale.US, "%.1f s", nanos / 1e9)
 
     companion object {
         /**

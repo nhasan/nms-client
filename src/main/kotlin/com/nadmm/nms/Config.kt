@@ -1,5 +1,25 @@
+/*
+ * FlightIntel for Pilots
+ *
+ * Copyright 2026 Nadeem Hasan <nhasan@nadmm.com>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
 package com.nadmm.nms
 
+import java.nio.file.Path
 import java.time.Duration
 
 /**
@@ -27,10 +47,17 @@ data class Config(
      * test airports, whose NOTAMs aren't real.
      */
     val skipLocations: Set<String> = emptySet(),
+    /** TRACE, DEBUG, INFO, WARN or ERROR */
+    val logLevel: String = "INFO",
+    /** Where to write log files as well as to the console, or null for the console only */
+    val logDir: Path? = null,
+    /** How many days of rotated log files to keep */
+    val logKeepDays: Int = DEFAULT_LOG_KEEP_DAYS,
 ) {
     override fun toString() =
         "Config(baseUrl=$baseUrl, clientId=${clientId.take(4)}…, pollInterval=$pollInterval, " +
-            "fullLoadInterval=$fullLoadInterval, dbUrl=$dbUrl, dbUser=$dbUser, skipLocations=$skipLocations)"
+            "fullLoadInterval=$fullLoadInterval, dbUrl=$dbUrl, dbUser=$dbUser, skipLocations=$skipLocations, " +
+            "logLevel=$logLevel, logDir=$logDir, logKeepDays=$logKeepDays)"
 
     companion object {
         const val PRODUCTION_URL = "https://api-nms.aim.faa.gov"
@@ -38,6 +65,8 @@ data class Config(
         // NMS production's limits: a change poll every 3 minutes, a full load a day
         private const val MIN_POLL_MINUTES = 3L
         private const val MIN_FULL_LOAD_HOURS = 24L
+        const val DEFAULT_LOG_KEEP_DAYS = 14
+        private val LOG_LEVELS = listOf("TRACE", "DEBUG", "INFO", "WARN", "ERROR")
 
         fun fromEnvironment(env: Map<String, String> = System.getenv()): Config {
             fun required(name: String) = env[name]?.takeIf { it.isNotBlank() }
@@ -58,6 +87,12 @@ data class Config(
                     .map { it.trim().uppercase() }
                     .filter { it.isNotEmpty() }
                     .toSet(),
+                logLevel = (env["NMS_LOG_LEVEL"]?.trim()?.uppercase()?.ifEmpty { null } ?: "INFO").also {
+                    check(it in LOG_LEVELS) { "Set NMS_LOG_LEVEL to one of ${LOG_LEVELS.joinToString()}, not $it" }
+                },
+                logDir = env["NMS_LOG_DIR"]?.trim()?.ifEmpty { null }?.let { Path.of(it) },
+                logKeepDays = (env["NMS_LOG_KEEP_DAYS"]?.trim()?.toIntOrNull() ?: DEFAULT_LOG_KEEP_DAYS)
+                    .coerceAtLeast(1),
             )
         }
     }

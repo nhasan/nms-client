@@ -1,3 +1,22 @@
+/*
+ * FlightIntel for Pilots
+ *
+ * Copyright 2026 Nadeem Hasan <nhasan@nadmm.com>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
 package com.nadmm.nms
 
 import org.slf4j.LoggerFactory
@@ -126,23 +145,33 @@ class NotamStore(private val connect: () -> Connection) {
     }
 
     /** Removes NOTAMs that have ended by [now], or are cancelled or expired, as fns-client did. */
-    fun deleteOld(now: Instant): Int = connect().use { conn ->
-        conn.prepareStatement("DELETE FROM notams WHERE validtotimestamp < ? OR status <> 'ACTIVE'").use { ps ->
+    /** A NOTAM removed from the table, as pilots know it and where */
+    data class Removed(val notamId: String?, val location: String?)
+
+    /** Removes the NOTAMs that ended before [now], and cancelling ones; returns them. */
+    fun deleteOld(now: Instant): List<Removed> = connect().use { conn ->
+        conn.prepareStatement(
+            "DELETE FROM notams WHERE validtotimestamp < ? OR status <> 'ACTIVE' $RETURNING"
+        ).use { ps ->
             ps.setObject(1, utc(now))
-            ps.executeUpdate()
+            removed(ps)
         }
     }
 
-    /** Removes the NOTAMs at [locations], FAA or ICAO, and says how many it removed. */
-    fun deleteAt(locations: Set<String>): Int = connect().use { conn ->
+    /** Removes the NOTAMs at [locations], FAA or ICAO, and returns them. */
+    fun deleteAt(locations: Set<String>): List<Removed> = connect().use { conn ->
         conn.prepareStatement(
-            "DELETE FROM notams WHERE upper(locationdesignator) = ANY(?) OR upper(icaolocation) = ANY(?)"
+            "DELETE FROM notams WHERE upper(locationdesignator) = ANY(?) OR upper(icaolocation) = ANY(?) $RETURNING"
         ).use { ps ->
             val array = conn.createArrayOf("text", locations.toTypedArray())
             ps.setArray(1, array)
             ps.setArray(2, array)
-            ps.executeUpdate()
+            removed(ps)
         }
+    }
+
+    private fun removed(ps: PreparedStatement): List<Removed> = ps.executeQuery().use { rs ->
+        buildList { while (rs.next()) add(Removed(rs.getString(1), rs.getString(2))) }
     }
 
     fun count(): Int = connect().use { conn ->
@@ -217,6 +246,8 @@ class NotamStore(private val connect: () -> Connection) {
         )
 
         /** As fns-client creates it, with the FNS ID widened to bigint. */
+        private const val RETURNING = "RETURNING notamid, locationdesignator"
+
         const val CREATE_NOTAMS = "CREATE TABLE IF NOT EXISTS notams (" +
             "fnsid bigint PRIMARY KEY, correlationid bigint, issuedtimestamp timestamp, " +
             "storedtimestamp timestamp, updatedtimestamp timestamp, validfromtimestamp timestamp, " +

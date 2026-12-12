@@ -1,3 +1,22 @@
+/*
+ * FlightIntel for Pilots
+ *
+ * Copyright 2026 Nadeem Hasan <nhasan@nadmm.com>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
 package com.nadmm.nms
 
 import kotlinx.serialization.json.Json
@@ -219,7 +238,17 @@ class NmsClient(
             if (!wait.isNegative) Thread.sleep(wait.toMillis())
             lastRequest = clock.instant()
         }
-        return http.send(request, handler)
+        val started = System.nanoTime()
+        val response = http.send(request, handler)
+        log.debug("{} {}{} answered {} in {} ms", request.method(), request.uri().host, loggedPath(request.uri()),
+            response.statusCode(), (System.nanoTime() - started) / 1_000_000)
+        return response
+    }
+
+    /** [uri]'s path and query, without the content token, which fetches a full load */
+    private fun loggedPath(uri: URI): String {
+        val path = uri.rawPath.replace(Regex("(/content/)[^/]+"), "$1…")
+        return if (uri.rawQuery != null) "$path?${uri.rawQuery}" else path
     }
 
     private fun check(response: HttpResponse<*>, allowRedirect: Boolean = false) {
