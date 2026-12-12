@@ -1,0 +1,10 @@
+{
+    "port": 8000,
+    "postgresdb":
+    {
+        "host": "postgres",
+        "user": "api",
+        "password": "{{API_DB_PASSWORD}}",
+        "database": "postgres"
+    }
+}

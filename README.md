@@ -94,9 +94,11 @@ docker build -t pr0t0n/nms-client-flightintel .
 The image is on Docker Hub as `pr0t0n/nms-client-flightintel`, tagged with
 the version and `latest`.
 
-[`deploy/docker-compose.yml`](deploy/docker-compose.yml) is a copy of the
-compose file that runs it on api.flightintel.com, in its `nms` service, beside
-Postgres, FlightIntel-api and the rest. Its settings are in
+[`deploy/`](deploy/README.md) builds and deploys the whole backend, from
+scratch or over a running server: `build.sh` builds and publishes the images,
+and `deploy.sh` deploys the stack in [`deploy/docker-compose.yml`](deploy/docker-compose.yml),
+where nms-client is the `nms` service beside Postgres, FlightIntel-api and the
+rest. Its settings are in
 `nms-client/nms.env` there, kept out of git. With `NMS_LOG_DIR=/app/logs`, the
 `nms-client/logs` folder it mounts must be writable by `nobody`, whom the
 image runs as.
