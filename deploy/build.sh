@@ -13,7 +13,7 @@
 #
 #   pr0t0n/nms-client-flightintel   the version in build.gradle.kts
 #   pr0t0n/flightintel-api          the version in package.json
-#   pr0t0n/tdes-client-flightintel  git-<commit>, as its version is a snapshot
+#   pr0t0n/tdes-client-flightintel  the version in pom.xml
 #
 # IMAGE_PREFIX changes the Docker Hub account (default pr0t0n). --push needs
 # `docker login` first. Building nms-client takes about 1.5 GB of memory.
@@ -95,7 +95,9 @@ build_flightintel_api() {
 build_tdes_client() {
     local dir=$WORKDIR/tdes-client image=$PREFIX/tdes-client-flightintel version
     checkout tdes-client nhasan/tdes-client
-    version=git-$(git -C "$dir" rev-parse --short HEAD)
+    # The project's own version: the first <version> in pom.xml, before any
+    # dependency's
+    version=$(sed -n 's|^  <version>\(.*\)</version>|\1|p' "$dir/pom.xml" | head -1)
     docker build -q -t "$image:$version" "$dir" >/dev/null
     publish "$image" "$version"
 }
