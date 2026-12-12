@@ -125,6 +125,8 @@ Stop fns-client's `notams` container first: the two would both write the table.
 | `classification`, `notamaccountability`, `icaolocation` | `fnse:classification`, `fnse:accountId`, `fnse:icaoLocation` | `classification`, `accountId`, `icaoLocation` |
 | `xovernotamid`, `xovernotamaccountability` | `fnse:xovernotamID`, `fnse:xoveraccountID` | not sent; the full load's are kept |
 | `locationdesignator`, `notamtext` | `event:location`, `event:text` | `location`, `text` |
+
+In `notamtext`, the character references NMS leaves in the text are decoded, so `O&apos;HARE` is stored as `O'HARE`. Some come escaped twice (`405&amp;#8209;681`), so they're decoded until nothing changes. Zero-width spaces are dropped, and references to 128–159, Windows-1252 codes, become the characters Windows-1252 means there.
 | `issuedtimestamp`, `updatedtimestamp` | `event:issued`, `fnse:lastUpdated` | `issued`, `lastUpdated` |
 | `validfromtimestamp`, `validtotimestamp` | the event's valid time, else `effectiveStart`/`End`; PERM gives no end | `effectiveStart`, and `effectiveEnd` or, when it's sooner, `cancelationDate`, so a canceled NOTAM is removed |
 | `validtoestimated` | `Y` when a given end has `indeterminatePosition="unknown"` or ends in EST | `Y` when `estimated` is `True` |
