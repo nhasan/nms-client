@@ -43,6 +43,10 @@ class SyncTest {
         var fullLoads = 0
         val changeQueries = ArrayList<String>()
         var downloadSawAuthorization: Boolean? = null
+        var contentSawToken: Boolean? = null
+        /** How the full load is handed over, as NMS may do it. */
+        enum class Handover { CONTENT_REDIRECT, CONTENT_JSON, OTHER_HOST_REDIRECT }
+        var handover = Handover.CONTENT_REDIRECT
         private var currentToken = ""
 
         val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
@@ -61,13 +65,26 @@ class SyncTest {
                     reply(ex, 401, "token expired")
                 } else if (ex.requestURI.path.endsWith("/il")) {
                     fullLoads++
-                    ex.responseHeaders.add("Location", "/download/il.xml.gz")
-                    ex.sendResponseHeaders(302, -1)
-                    ex.close()
+                    when (handover) {
+                        // As NMS does now: its own content endpoint, which needs the token
+                        Handover.CONTENT_REDIRECT -> redirect(ex, "/nmsapi/v1/content/il-token")
+                        // As its OpenAPI shows: a relative URL from the API's base
+                        Handover.CONTENT_JSON -> {
+                            ex.responseHeaders.add("Content-Type", "application/json")
+                            reply(ex, 200, """{"status":"Success","data":{"url":"/v1/content/il-token"}}""")
+                        }
+                        // A signed URL on another host, which mustn't see the token
+                        Handover.OTHER_HOST_REDIRECT ->
+                            redirect(ex, "http://localhost:${server.address.port}/download/il.xml.gz")
+                    }
                 } else {
                     changeQueries += URLDecoder.decode(ex.requestURI.rawQuery, Charsets.UTF_8)
                     reply(ex, 200, changes)
                 }
+            }
+            createContext("/nmsapi/v1/content") { ex ->
+                contentSawToken = ex.requestHeaders.getFirst("Authorization") == "Bearer $currentToken"
+                if (contentSawToken == true) reply(ex, 200, gzip(fullLoad)) else reply(ex, 401, "no token")
             }
             createContext("/download") { ex ->
                 downloadSawAuthorization = ex.requestHeaders.containsKey("Authorization")
@@ -77,6 +94,12 @@ class SyncTest {
         }
 
         val url get() = "http://127.0.0.1:${server.address.port}"
+
+        private fun redirect(ex: HttpExchange, location: String) {
+            ex.responseHeaders.add("Location", location)
+            ex.sendResponseHeaders(302, -1)
+            ex.close()
+        }
 
         private fun reply(ex: HttpExchange, status: Int, body: String) = reply(ex, status, body.toByteArray())
 
@@ -168,7 +191,7 @@ class SyncTest {
 
         syncer.runOnce()
         assertEquals(1, nms.fullLoads)
-        assertEquals(false, nms.downloadSawAuthorization, "the token went to the download host")
+        assertEquals(true, nms.contentSawToken, "NMS's content endpoint didn't get the token")
         assertEquals(2, store.count())
         assertNull(text(81774091))
         assertEquals(clock.now, store.syncState().lastFullLoad)
@@ -249,10 +272,97 @@ class SyncTest {
         assertEquals(2, store.count())
         assertEquals(state, store.syncState())
 
-        // And one cut off part way
+        // And, an hour later, one cut off part way
+        clock.now = clock.now.plus(Syncer.FULL_LOAD_RETRY)
         nms.fullLoad = resource("nms-aixm-initial-load.xml").let { it.copyOf(it.size / 2) }
         assertFails { syncer.runOnce() }
         assertEquals(2, store.count())
         assertFalse(apiNotams("8WC").isEmpty())
+    }
+
+    @Test
+    fun theTokenGoesOnlyToNmsItself() {
+        nms.fullLoad = resource("nms-aixm-initial-load.xml")
+        // A reply naming the file, from the API's base
+        nms.handover = FakeNms.Handover.CONTENT_JSON
+        syncer.runOnce()
+        assertEquals(true, nms.contentSawToken)
+        assertEquals(2, store.count())
+
+        // A day on, a signed URL on another host
+        clock.now = clock.now.plus(Duration.ofHours(24))
+        nms.handover = FakeNms.Handover.OTHER_HOST_REDIRECT
+        syncer.runOnce()
+        assertEquals(2, nms.fullLoads)
+        assertEquals(false, nms.downloadSawAuthorization, "the token went to another host")
+    }
+
+    @Test
+    fun atMostOneFullLoadADay() {
+        nms.fullLoad = resource("nms-aixm-initial-load.xml")
+        syncer.runOnce()
+        val firstLoad = clock.now
+
+        // Down for 23.5 hours: too long for changes alone, too soon for a full load,
+        // so it takes the changes NMS keeps
+        clock.now = firstLoad.plus(Duration.ofMinutes(23 * 60 + 30))
+        syncer.runOnce()
+        assertEquals(1, nms.fullLoads)
+        val since = clock.now.minus(Syncer.MAX_CHANGE_GAP).minus(Duration.ofMinutes(1))
+        assertEquals("lastUpdatedDate=$since", nms.changeQueries.single())
+
+        // A day after the first, the next full load
+        clock.now = firstLoad.plus(Duration.ofHours(24))
+        syncer.runOnce()
+        assertEquals(2, nms.fullLoads)
+    }
+
+    @Test
+    fun aFailedFullLoadWaitsAnHour() {
+        // The first ever fails
+        nms.fullLoad = """<?xml version="1.0"?><FeatureCollection/>""".toByteArray()
+        assertFails { syncer.runOnce() }
+        assertEquals(1, nms.fullLoads)
+
+        // Five minutes on, it isn't tried again
+        clock.now = clock.now.plus(Duration.ofMinutes(5))
+        syncer.runOnce()
+        assertEquals(1, nms.fullLoads)
+
+        // An hour after the failure, it is
+        nms.fullLoad = resource("nms-aixm-initial-load.xml")
+        clock.now = clock.now.plus(Duration.ofMinutes(55))
+        syncer.runOnce()
+        assertEquals(2, nms.fullLoads)
+        assertEquals(2, store.count())
+    }
+
+    @Test
+    fun changesKeepCrossOversAndDropCanceledNotams() {
+        // The full load gives the FDC NOTAM a cross-over NOTAM
+        clock.now = Instant.parse("2026-12-01T12:00:00Z")
+        nms.fullLoad = resource("synthetic-aixm.xml")
+        syncer.runOnce()
+        assertEquals("A1234/26", apiNotams("TTN").single()["xoverNotamID"])
+
+        // A change poll updates it, without a cross-over NOTAM, as NMS sends them
+        fun change(text: String, extra: String = "") = """{"status":"Success","data":{"geojson":[{"type":"Feature",
+            "properties":{"coreNOTAMData":{"notam":{"id":"NMS_ID_1796329120632893","number":"6/3003","year":"2026",
+            "issued":"2026-11-20T13:55:00Z","location":"TTN","effectiveStart":"2026-11-20T14:00:00Z",
+            "effectiveEnd":"2027-01-15T23:59:00Z","text":"$text","classification":"FDC","accountId":"FDC",
+            "lastUpdated":"${clock.now}","icaoLocation":"KTTN"$extra}}}}]}}"""
+        clock.now = clock.now.plus(Duration.ofMinutes(5))
+        nms.changes = change("IAP TRENTON MERCER, TRENTON, NJ. AMDT 3")
+        syncer.runOnce()
+        val updated = apiNotams("TTN").single()
+        assertEquals("IAP TRENTON MERCER, TRENTON, NJ. AMDT 3", updated["text"])
+        assertEquals("A1234/26", updated["xoverNotamID"], "a change poll blanked the cross-over NOTAM")
+
+        // Then it's canceled, and goes
+        clock.now = clock.now.plus(Duration.ofMinutes(5))
+        nms.changes = change("IAP TRENTON MERCER, TRENTON, NJ. AMDT 3",
+            ",\"cancelationDate\":\"${clock.now.minus(Duration.ofMinutes(1))}\"")
+        syncer.runOnce()
+        assertTrue(apiNotams("TTN").isEmpty())
     }
 }

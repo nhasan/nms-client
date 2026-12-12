@@ -32,4 +32,7 @@ application {
 
 tasks.test {
     useJUnitPlatform()
+    // -Pnms.live=true runs LiveStagingTest against the NMS API in .env
+    providers.gradleProperty("nms.live").orNull?.let { systemProperty("nms.live", it) }
+    testLogging.showStandardStreams = providers.gradleProperty("nms.live").isPresent
 }

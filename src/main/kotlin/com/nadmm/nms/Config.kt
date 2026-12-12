@@ -7,8 +7,10 @@ import java.time.Duration
  *
  * - `NMS_BASE_URL`: the NMS API host, production by default
  * - `NMS_CLIENT_ID`, `NMS_CLIENT_SECRET`: the FAA-issued API credentials
- * - `NMS_POLL_MINUTES`: how often to ask for changes, 5 by default
- * - `NMS_FULL_LOAD_HOURS`: how often to reload every NOTAM, 24 by default
+ * - `NMS_POLL_MINUTES`: how often to ask for changes, 5 by default and at
+ *   least 3, as often as NMS production allows
+ * - `NMS_FULL_LOAD_HOURS`: how often to reload every NOTAM, 24 by default and
+ *   at least 24, as NMS allows
  * - `DB_URL`, `DB_USER`, `DB_PASSWORD`: the Postgres holding the `notams` table
  */
 data class Config(
@@ -27,6 +29,10 @@ data class Config(
 
     companion object {
         const val PRODUCTION_URL = "https://api-nms.aim.faa.gov"
+        const val STAGING_URL = "https://api-staging.cgifederal-aim.com"
+        // NMS production's limits: a change poll every 3 minutes, a full load a day
+        private const val MIN_POLL_MINUTES = 3L
+        private const val MIN_FULL_LOAD_HOURS = 24L
 
         fun fromEnvironment(env: Map<String, String> = System.getenv()): Config {
             fun required(name: String) = env[name]?.takeIf { it.isNotBlank() }
@@ -35,8 +41,10 @@ data class Config(
                 baseUrl = env["NMS_BASE_URL"]?.trimEnd('/') ?: PRODUCTION_URL,
                 clientId = required("NMS_CLIENT_ID"),
                 clientSecret = required("NMS_CLIENT_SECRET"),
-                pollInterval = Duration.ofMinutes(env["NMS_POLL_MINUTES"]?.toLong() ?: 5),
-                fullLoadInterval = Duration.ofHours(env["NMS_FULL_LOAD_HOURS"]?.toLong() ?: 24),
+                pollInterval = Duration.ofMinutes(
+                    (env["NMS_POLL_MINUTES"]?.toLongOrNull() ?: 5).coerceAtLeast(MIN_POLL_MINUTES)),
+                fullLoadInterval = Duration.ofHours(
+                    (env["NMS_FULL_LOAD_HOURS"]?.toLongOrNull() ?: 24).coerceAtLeast(MIN_FULL_LOAD_HOURS)),
                 dbUrl = env["DB_URL"] ?: "jdbc:postgresql://postgres:5432/postgres",
                 dbUser = env["DB_USER"] ?: "postgres",
                 dbPassword = required("DB_PASSWORD"),

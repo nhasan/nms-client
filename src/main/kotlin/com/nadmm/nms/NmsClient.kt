@@ -1,6 +1,7 @@
 package com.nadmm.nms
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -28,8 +29,9 @@ import java.util.zip.GZIPInputStream
  * - `GET /nmsapi/v1/notams/il`: every current NOTAM, as gzipped AIXM 5.1
  * - `GET /nmsapi/v1/notams?lastUpdatedDate=…`: those changed since then, as GeoJSON
  *
- * It keeps to about one request a second, the production rate limit; retries
- * server and network errors; and gets a new token once on a 401.
+ * It keeps to about one request a second, as staging allows; retries server
+ * and network errors; and gets a new token once on a 401. How often to poll
+ * and load everything, which production limits, is the [Syncer]'s to keep to.
  */
 class NmsClient(
     private val baseUrl: String,
@@ -42,7 +44,7 @@ class NmsClient(
     private val log = LoggerFactory.getLogger(NmsClient::class.java)
     private val http = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(30))
-        // By hand, so the token isn't sent on to a download host
+        // By hand, so the token goes only to NMS's own host
         .followRedirects(HttpClient.Redirect.NEVER)
         .build()
     private val json = Json { ignoreUnknownKeys = true }
@@ -67,37 +69,71 @@ class NmsClient(
 
     /**
      * Every current NOTAM, as an AIXM stream to read and close; ungzipped
-     * when it comes gzipped. NMS may redirect to a signed download URL.
+     * when it comes gzipped.
+     *
+     * NMS hands the file over from `/nmsapi/v1/content/{token}`, by a redirect
+     * or by naming it in a JSON reply, and that endpoint needs the bearer
+     * token too. The token goes only to NMS's own host, never on to another,
+     * such as a signed storage URL.
      */
     fun fullLoad(): InputStream {
-        val response = authorized(
+        var response = authorized(
             "$baseUrl/nmsapi/v1/notams/il?allowRedirect=true",
             emptyMap(),
             Duration.ofMinutes(30),
             HttpResponse.BodyHandlers.ofInputStream(),
             allowRedirect = true,
         )
-        val content = followRedirects(response)
-        return ungzipped(BufferedInputStream(content.body(), 64 * 1024))
-    }
-
-    private fun followRedirects(first: HttpResponse<InputStream>): HttpResponse<InputStream> {
-        var response = first
         repeat(MAX_REDIRECTS) {
-            if (response.statusCode() !in 300..399) return response
-            val location = response.headers().firstValue("Location").orElseThrow {
-                HttpException(response.statusCode(), "Redirect without a Location")
-            }
+            val next = contentLocation(response)
+                ?: return ungzipped(BufferedInputStream(response.body(), 64 * 1024))
             response.body().close()
-            val next = response.uri().resolve(location)
-            log.info("Full load redirected to {}", next.host)
-            response = send(
-                HttpRequest.newBuilder(next).timeout(Duration.ofMinutes(30)).GET().build(),
-                HttpResponse.BodyHandlers.ofInputStream(),
-            )
+            log.info("Full load is at {}{}", next.host, if (isNmsHost(next)) ", with the token" else "")
+            val request = HttpRequest.newBuilder(next).timeout(Duration.ofMinutes(30)).GET()
+            if (isNmsHost(next)) request.header("Authorization", "Bearer ${token()}")
+            response = withRetries { send(request.build(), HttpResponse.BodyHandlers.ofInputStream()) }
             check(response, allowRedirect = true)
         }
         throw HttpException(response.statusCode(), "Too many redirects")
+    }
+
+    /**
+     * Where [response] says the full load is, from a redirect or a JSON reply
+     * naming it, or null when it's the file itself. The JSON reply's body is
+     * read; any other is left to read.
+     */
+    private fun contentLocation(response: HttpResponse<InputStream>): URI? {
+        if (response.statusCode() in 300..399) {
+            val location = response.headers().firstValue("Location").orElseThrow {
+                HttpException(response.statusCode(), "Redirect without a Location")
+            }
+            return response.uri().resolve(location)
+        }
+        val type = response.headers().firstValue("Content-Type").orElse("")
+        if (!type.contains("json", ignoreCase = true)) return null
+        val body = response.body().use { it.readNBytes(MAX_JSON_REPLY).decodeToString() }
+        val url = runCatching {
+            ((json.parseToJsonElement(body).jsonObject["data"] as? JsonObject)?.get("url") as? JsonPrimitive)?.contentOrNull
+        }.getOrNull() ?: throw IOException("Full load reply names no file: ${body.take(300)}")
+        return contentUri(url)
+    }
+
+    /**
+     * [url] as NMS gives it: absolute, from the host's root (/nmsapi/v1/...),
+     * or from the API's base (/v1/...), as its OpenAPI examples show it.
+     */
+    private fun contentUri(url: String): URI = when {
+        url.startsWith("http://") || url.startsWith("https://") -> URI(url.trim())
+        url.startsWith("/nmsapi/") -> URI(baseUrl).resolve(url.trim())
+        else -> URI("$baseUrl/nmsapi/").resolve(url.trim().removePrefix("/"))
+    }
+
+    /** True for NMS's own host, which is given the bearer token. */
+    private fun isNmsHost(uri: URI): Boolean {
+        val base = URI(baseUrl)
+        fun port(u: URI) = if (u.port != -1) u.port else if (u.scheme == "https") 443 else 80
+        return uri.scheme.equals(base.scheme, ignoreCase = true)
+            && uri.host.equals(base.host, ignoreCase = true) && port(uri) == port(base)
     }
 
     private fun ungzipped(input: BufferedInputStream): InputStream {
@@ -204,6 +240,8 @@ class NmsClient(
     companion object {
         private const val MAX_ATTEMPTS = 3
         private const val MAX_REDIRECTS = 5
+        // More than a JSON reply naming the file needs
+        private const val MAX_JSON_REPLY = 64 * 1024
         private val TOKEN_MARGIN = Duration.ofMinutes(5)
     }
 }

@@ -12,6 +12,10 @@ import org.slf4j.LoggerFactory
  * Reads NOTAMs from an NMS GeoJSON response: an envelope
  * `{"status": "Success", "data": {"geojson": [features]}}`, each feature's
  * `properties.coreNOTAMData.notam` one NOTAM.
+ *
+ * As NMS staging sends them: `number` already formatted, such as A8455/26 or
+ * 12/055; `estimated` for an estimated end; `cancelationDate` on a NOTAM that's
+ * been canceled; and no cross-over NOTAM, which only the full load gives.
  */
 class GeoJsonParser {
     private val log = LoggerFactory.getLogger(GeoJsonParser::class.java)
@@ -44,18 +48,26 @@ class GeoJsonParser {
         val text = n.string("text") ?: return null
         val issued = Times.instant(n.string("issued"))
         val (end, endEstimated) = Times.parse(n.string("effectiveEnd"))
-        val classification = n.string("classification")
-        // Not seen in a sample yet: the names the AIXM and the FAA's older
-        // NOTAM API used
-        val estimated = n.string("estimatedEnd", "effectiveEndEstimated")
+        val classification = Notam.normalizeClassification(n.string("classification"))
+        // NMS sends "estimated": "True"; the others are older APIs' names
+        val estimated = n.string("estimated", "estimatedEnd", "effectiveEndEstimated")
             ?.let { it.equals("Y", true) || it.equals("true", true) } ?: false
+        // A canceled NOTAM comes back with when it was canceled: it ends then,
+        // and is removed once that's past, as NMS sends them after the fact
+        val canceled = Times.instant(n.string("cancelationDate"))
+        val validTo = when {
+            canceled == null -> end
+            end == null || canceled < end -> canceled
+            else -> end
+        }
         return Notam(
             fnsId = fnsId,
             issued = issued,
             updated = Times.instant(n.string("lastUpdated")),
             validFrom = Times.instant(n.string("effectiveStart")),
-            validTo = end,
-            validToEstimated = endEstimated || estimated,
+            validTo = validTo,
+            // An estimate of the end, not of when it was canceled
+            validToEstimated = validTo == end && end != null && (endEstimated || estimated),
             classification = classification,
             location = n.string("location"),
             accountability = n.string("accountId"),

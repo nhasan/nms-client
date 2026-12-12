@@ -91,6 +91,54 @@ class ParserTest {
     }
 
     @Test
+    fun stagingChanges() {
+        // Real NMS staging NOTAMs: formatted numbers, estimated ends, cancellations
+        val notams = GeoJsonParser().parse(resource("staging-changes-sample.json").readBytes().decodeToString())
+            .associateBy { it.fnsId }
+        assertEquals(6, notams.size)
+
+        // Canceled before its end: it ends when it was canceled
+        val canceled = notams.getValue(1796145672011000)
+        assertEquals("A8455/26", canceled.notamId)
+        assertEquals("INTL", canceled.classification)
+        assertEquals(Instant.parse("2026-12-07T12:59:00Z"), canceled.validTo)
+        assertEquals(Notam.Status.ACTIVE, canceled.status)
+
+        // The NOTAM that cancels another
+        val canceling = notams.getValue(1796648380877304)
+        assertEquals(Notam.Status.CANCELLED, canceling.status)
+        assertEquals("A5543/26", canceling.notamId)
+
+        val estimated = notams.getValue(1796648392628276)
+        assertEquals("12/100", estimated.notamId)
+        assertTrue(estimated.validToEstimated)
+
+        assertEquals("6/1434", notams.getValue(1796648883821501).notamId)
+        assertEquals("M4030/26", notams.getValue(1796648385998000).notamId)
+
+        val perm = notams.getValue(1796649151687000)
+        assertEquals("B6253/26", perm.notamId)
+        assertNull(perm.validTo)
+        assertFalse(perm.validToEstimated)
+    }
+
+    @Test
+    fun spelledOutClassifications() {
+        // The NMS API spells classifications out; the table keeps the short forms
+        val body = resource("nms-geojson-response.json").readBytes().decodeToString()
+            .replace("\"classification\": \"DOM\"", "\"classification\": \"DOMESTIC\"")
+        val notams = GeoJsonParser().parse(body)
+        assertEquals("DOM", notams[0].classification)
+        assertEquals("08/430", notams[0].notamId)
+        assertEquals("INTL", Notam.normalizeClassification("INTERNATIONAL"))
+        assertEquals("MIL", Notam.normalizeClassification("military"))
+        assertEquals("LMIL", Notam.normalizeClassification("LOCAL_MILITARY"))
+        assertEquals("FDC", Notam.normalizeClassification("FDC"))
+        assertEquals("DOM", Notam.normalizeClassification("DOM"))
+        assertNull(Notam.normalizeClassification(" "))
+    }
+
+    @Test
     fun geoJsonFailure() {
         val e = runCatching {
             GeoJsonParser().parse("""{"status":"Failure","errors":[{"code":"401","message":"Bad token"}]}""")
@@ -106,6 +154,8 @@ class ParserTest {
         assertEquals("6/3003", Notam.formatNotamId("FDC", "", "3003", "2026", issued))
         assertEquals("A0332/26", Notam.formatNotamId("INTL", "A", "332", "2026", issued))
         assertEquals("SW0012", Notam.formatNotamId("DOM", "SW", "12", "2026", issued))
+        // As NMS's full load gives a SNOWTAM's series
+        assertEquals("SWOP0023", Notam.formatNotamId("INTL", "OTHER:SWOP", "23", "2027", issued))
         assertNull(Notam.formatNotamId("DOM", "A", null, "2026", issued))
         assertEquals(1796329120632893, Notam.fnsIdOf("NMS_ID_1796329120632893"))
         assertNull(Notam.fnsIdOf("NMS_ID_"))

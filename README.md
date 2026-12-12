@@ -10,22 +10,31 @@ meanings, so FlightIntel-api and the app need no changes.
 ## How it works
 
 - **Full load:** `GET /nmsapi/v1/notams/il` gives every current NOTAM as
-  gzipped AIXM 5.1. They're read as a stream into a staging table, then
+  gzipped AIXM 5.1, handed over from NMS's `/nmsapi/v1/content/{token}`
+  endpoint, by a redirect or a JSON reply naming it. That endpoint needs the
+  bearer token too; the token goes only to NMS's own host, never to another.
+  The NOTAMs are read as a stream into a staging table, then
   swapped in, in one transaction, so readers never see a partial table. A load
   with fewer than half the NOTAMs held is refused, as a sign of a broken
   download.
 - **Changes:** every 5 minutes, `GET /nmsapi/v1/notams?lastUpdatedDate=…` gives
   the NOTAMs changed since the last poll, as GeoJSON. Each is added or
   updated, unless the table holds a newer copy.
-- **Full load again** when there's none yet, when the last poll is over 23
-  hours ago (NMS keeps about a day of changes), and every 24 hours to catch
-  anything change polls miss.
+- **Full load again** every 24 hours, to catch anything change polls miss, and
+  when the last poll is over 23 hours ago (NMS keeps 24 hours of changes).
+  NMS allows a full load at most once a day, so one never follows another
+  within 24 hours, and a failed one waits an hour before it's tried again. If
+  polls stopped for over 23 hours within a day of the last full load, the
+  last 23 hours of changes are taken, and the next full load fills in the rest.
 - **Cleanup:** after each run, NOTAMs that have ended, and cancelling NOTAMs,
   are removed, as fns-client did.
 - **Auth:** an OAuth 2 client-credentials token from `POST /v1/auth/token`,
   renewed before it expires, and once more if NMS rejects it. Requests are
-  spaced a little over a second apart, the production rate limit; server and
+  spaced a little over a second apart, the staging rate limit; server and
   network errors are retried.
+- **Classifications:** the NMS API spells them out (`DOMESTIC`,
+  `INTERNATIONAL`, `MILITARY`, `LOCAL_MILITARY`); they're stored as the table
+  always had them: `DOM`, `INTL`, `MIL`, `LMIL`, `FDC`.
 
 Its own state, when it last polled and last loaded everything, is in the
 `nms_sync_state` table.
@@ -36,8 +45,8 @@ Its own state, when it last polled and last loaded everything, is in the
 |---|---|---|
 | `NMS_CLIENT_ID`, `NMS_CLIENT_SECRET` | | From the FAA, for the environment in `NMS_BASE_URL` |
 | `NMS_BASE_URL` | `https://api-nms.aim.faa.gov` | Staging: `https://api-staging.cgifederal-aim.com` |
-| `NMS_POLL_MINUTES` | 5 | |
-| `NMS_FULL_LOAD_HOURS` | 24 | |
+| `NMS_POLL_MINUTES` | 5 | At least 3: NMS production allows a change poll every 3 minutes |
+| `NMS_FULL_LOAD_HOURS` | 24 | At least 24: NMS allows a full load once a day |
 | `DB_URL` | `jdbc:postgresql://postgres:5432/postgres` | |
 | `DB_USER` | `postgres` | |
 | `DB_PASSWORD` | | |
@@ -74,34 +83,45 @@ Stop fns-client's `notams` container first: the two would both write the table.
 | Column | Full load (AIXM) | Changes (GeoJSON) |
 |---|---|---|
 | `fnsid` | the number in `AIXMBasicMessage gml:id` `NMS_ID_<n>` | the number in `notam.id` |
-| `notamid` | series, number, year and issue time, formatted per classification as fns-client did: DOM `07/144`, FDC `6/3003`, INTL and MIL `A0332/26`, series SW `SW0012` | the same, from `notam.number`, which may already carry the month (`08/430`) |
+| `notamid` | series, number, year and issue time, formatted per classification as fns-client did: DOM `07/144`, FDC `6/3003`, INTL and MIL `A0332/26`, series SW `SW0012` | `notam.number`, which NMS sends formatted already: `12/055`, `6/1434`, `A8455/26`, `M4030/26` |
 | `classification`, `notamaccountability`, `icaolocation` | `fnse:classification`, `fnse:accountId`, `fnse:icaoLocation` | `classification`, `accountId`, `icaoLocation` |
-| `xovernotamid`, `xovernotamaccountability` | `fnse:xovernotamID`, `fnse:xoveraccountID` | see below |
+| `xovernotamid`, `xovernotamaccountability` | `fnse:xovernotamID`, `fnse:xoveraccountID` | not sent; the full load's are kept |
 | `locationdesignator`, `notamtext` | `event:location`, `event:text` | `location`, `text` |
 | `issuedtimestamp`, `updatedtimestamp` | `event:issued`, `fnse:lastUpdated` | `issued`, `lastUpdated` |
-| `validfromtimestamp`, `validtotimestamp` | the event's valid time, else `effectiveStart`/`End`; PERM gives no end | `effectiveStart`, `effectiveEnd` |
-| `validtoestimated` | `Y` when a given end has `indeterminatePosition="unknown"` or ends in EST | `Y` when the end ends in EST |
+| `validfromtimestamp`, `validtotimestamp` | the event's valid time, else `effectiveStart`/`End`; PERM gives no end | `effectiveStart`, and `effectiveEnd` or, when it's sooner, `cancelationDate`, so a canceled NOTAM is removed |
+| `validtoestimated` | `Y` when a given end has `indeterminatePosition="unknown"` or ends in EST | `Y` when `estimated` is `True` |
 | `status` | `CANCELLED` for a cancelling NOTAM (type C), else `ACTIVE` | the same, or a `status` field when there is one |
 | `correlationid`, `aixmnotammessage`, `storedtimestamp` | -1, as fns-client stored for full loads; null, as nothing reads it; when it was stored | the same |
 
 Times are stored as UTC in columns without a time zone, as before.
 
-## To check with real NMS data
+## Checked against NMS
 
-The FAA gives its API documentation only with credentials. The endpoints and
-response shapes here come from an open-source NMS client in production use
-([RISCfuture/notams](https://github.com/RISCfuture/notams)) and its sample
-responses. Once credentials arrive, check:
+The endpoints, token, limits and the full load's handover follow the FAA's
+NMS-API OpenAPI description (1.0.18) and FAQ, sent with the staging
+credentials; its full-load sample is the one in the tests.
 
-- The endpoint paths and the full load's redirect, against the FAA's documentation.
-- **Cross-over NOTAMs in GeoJSON:** neither sample has one. It accepts
-  `xovernotamID`/`xoverNotamID`/`xoverNotamId` and
-  `xoveraccountID`/`xoverAccountID`/`xoverAccountId`. FlightIntel-api uses
-  these to show cross-over NOTAMs, and the daily full load fills them either way.
-- **Cancellations in GeoJSON:** how NMS marks a NOTAM that a later one cancels
-  isn't known. The daily full load drops it within a day.
-- **Estimated ends in GeoJSON:** it takes an end ending in EST, or an
-  `estimatedEnd` field.
+Change polls were checked against NMS staging (an hour of changes, 1,369
+NOTAMs, on 2026-12-07), and `staging-changes-sample.json` in the tests is
+taken from them:
+
+- **Classifications** come short (`DOM`, `INTL`, `MIL`, `FDC`), though the API
+  defines the long names; either is stored short.
+- **Numbers** come formatted already, and are stored as they are.
+- **Canceled NOTAMs** come back with `cancelationDate`, the original and the
+  canceling NOTAM alike; the NOTAM ends then, so it's removed. Expiring NOTAMs
+  aren't in change polls; they're removed once their end time passes.
+- **Estimated ends** are `"estimated": "True"`.
+- **Cross-over NOTAMs** aren't in change polls at all. The full load gives
+  them, and change polls keep them rather than blank them.
+
+A full load from staging, the same day, ran end to end into a throwaway
+Postgres: the file came from NMS's content endpoint with the token, and
+80,906 NOTAMs were stored in 16 seconds; removing those already ended or
+canceled left 72,112, with a NOTAM number on every one and 16,620 cross-over
+NOTAMs. 69, mostly foreign military NOTAMs, have their text only in an HTML
+translation and are skipped, as fns-client skipped them. SNOWTAM series come
+as `OTHER:SWOP`; the `OTHER:` is dropped, giving numbers such as `SWOP0023`.
 
 ## Tests
 
@@ -111,6 +131,17 @@ FlightIntel-api's own query. `src/test/resources/nms/nms-aixm-initial-load.xml`
 and `nms-geojson-response.json` are sample NMS responses from
 [RISCfuture/notams](https://github.com/RISCfuture/notams) (MIT licence);
 `synthetic-aixm.xml` is made up, for cases the samples lack.
+
+To run a full load and a change poll against the real NMS API named in a
+`.env` file (as `NMS_BASE_URL`, `NMS_CLIENT_ID` and `NMS_CLIENT_SECRET`) into a
+throwaway Postgres:
+
+```
+./gradlew test --tests '*LiveStagingTest' -Pnms.live=true
+```
+
+It's skipped otherwise, so CI never calls NMS. NMS allows one full load a day,
+so run it sparingly.
 
 ## License
 
