@@ -50,6 +50,13 @@ Its own state, when it last polled and last loaded everything, is in the
 | `DB_URL` | `jdbc:postgresql://postgres:5432/postgres` | |
 | `DB_USER` | `postgres` | |
 | `DB_PASSWORD` | | |
+| `NMS_SKIP_LOCATIONS` | | Locations, FAA or ICAO and comma-separated, whose NOTAMs are left out. For staging: `JFK,PHX,ZAB,PND,HCT` |
+
+NMS staging uses some airports for testing: on 2026-12-12 JFK held about
+1,600 NOTAMs, nearly all made up ("RWY 04R AUTOMATED TEST TEXT", runway
+closures for every kind of exception, rocket launches), and PHX, ZAB, PND and
+HCT held more. Fed from staging, skip them, so pilots don't see them; NOTAMs
+already stored there are removed at the next run. Production needs no skips.
 
 `nms-client --once` syncs once and exits, failing if the sync does: handy for
 trying new credentials.

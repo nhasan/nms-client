@@ -133,6 +133,18 @@ class NotamStore(private val connect: () -> Connection) {
         }
     }
 
+    /** Removes the NOTAMs at [locations], FAA or ICAO, and says how many it removed. */
+    fun deleteAt(locations: Set<String>): Int = connect().use { conn ->
+        conn.prepareStatement(
+            "DELETE FROM notams WHERE upper(locationdesignator) = ANY(?) OR upper(icaolocation) = ANY(?)"
+        ).use { ps ->
+            val array = conn.createArrayOf("text", locations.toTypedArray())
+            ps.setArray(1, array)
+            ps.setArray(2, array)
+            ps.executeUpdate()
+        }
+    }
+
     fun count(): Int = connect().use { conn ->
         conn.createStatement().use { st ->
             st.executeQuery("SELECT count(*) FROM notams").use { it.next(); it.getInt(1) }
