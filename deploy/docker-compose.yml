@@ -1,12 +1,13 @@
-# The docker-compose.yml that runs FlightIntel's server, api.flightintel.com,
-# from ~/sw/containers there: Postgres, this nms-client, the D-ATIS client,
-# the SWAG reverse proxy and FlightIntel-api. A copy, kept here for reference;
-# change the server's file and copy it back.
+# The docker-compose.yml that runs FlightIntel's backend: Postgres, this
+# nms-client, the D-ATIS client, the SWAG reverse proxy and FlightIntel-api.
+# deploy.sh installs it, with the settings it names; see README.md here.
 #
-# It holds no secrets. They're in the files it names, which stay on the
-# server and out of git: postgres/postgres.env, nms-client/nms.env,
-# tdes-client/tdesClient.conf, flightintel-api/ (the API's config) and
-# swag/ (including the Cloudflare credentials for certificates).
+# It holds no secrets. They're in the files it names, which deploy.sh writes
+# from templates/ and a secrets file, and which stay on the server: postgres/
+# postgres.env, nms-client/nms.env, tdes-client/tdesClient.conf,
+# flightintel-api/default.json and swag/dns-conf/cloudflare.ini.
+#
+# The domain, time zone and SWAG's user come from .env beside it.
 
 #version: '3.7'
 
@@ -65,10 +66,10 @@ services:
     cap_add:
       - NET_ADMIN
     environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=America/New_York
-      - URL=flightintel.com
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - TZ=${TZ:-America/New_York}
+      - URL=${FLIGHTINTEL_DOMAIN:-flightintel.com}
       - SUBDOMAINS=wildcard
       - VALIDATION=dns
       - DNSPLUGIN=cloudflare
