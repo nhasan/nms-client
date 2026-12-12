@@ -257,6 +257,17 @@ class SyncTest {
     }
 
     @Test
+    fun unavailableLocationsAreRecorded() {
+        store.setUnavailable(setOf("JFK", "PHX"))
+        assertEquals(setOf("JFK", "PHX"), store.unavailable())
+        // A new list replaces the old one, and an empty one clears it
+        store.setUnavailable(setOf("ZAB"))
+        assertEquals(setOf("ZAB"), store.unavailable())
+        store.setUnavailable(emptySet())
+        assertTrue(store.unavailable().isEmpty())
+    }
+
+    @Test
     fun fullLoadAgainAfterAGapOrADay() {
         nms.fullLoad = resource("nms-aixm-initial-load.xml")
         syncer.runOnce()

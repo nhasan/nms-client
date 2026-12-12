@@ -34,6 +34,38 @@ class NotamStore(private val connect: () -> Connection) {
                     "id smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1), " +
                     "last_poll timestamptz, last_full_load timestamptz)"
             )
+            st.execute(CREATE_UNAVAILABLE)
+        }
+    }
+
+    /**
+     * Records [locations] as those whose NOTAMs aren't held, in place of any
+     * recorded before, so FlightIntel-api can say so rather than list none.
+     */
+    fun setUnavailable(locations: Set<String>) = connect().use { conn ->
+        conn.autoCommit = false
+        try {
+            conn.createStatement().use { it.execute("DELETE FROM notam_unavailable_locations") }
+            conn.prepareStatement("INSERT INTO notam_unavailable_locations (location) VALUES (?)").use { ps ->
+                for (location in locations) {
+                    ps.setString(1, location)
+                    ps.addBatch()
+                }
+                ps.executeBatch()
+            }
+            conn.commit()
+        } catch (e: Exception) {
+            conn.rollback()
+            throw e
+        }
+    }
+
+    /** The locations recorded by [setUnavailable]. */
+    fun unavailable(): Set<String> = connect().use { conn ->
+        conn.createStatement().use { st ->
+            st.executeQuery("SELECT location FROM notam_unavailable_locations").use { rs ->
+                buildSet { while (rs.next()) add(rs.getString(1)) }
+            }
         }
     }
 
@@ -217,6 +249,10 @@ class NotamStore(private val connect: () -> Connection) {
         )
 
         /** As fns-client creates it, with the FNS ID widened to bigint. */
+        /** Locations whose NOTAMs aren't held, such as staging's test airports */
+        const val CREATE_UNAVAILABLE = "CREATE TABLE IF NOT EXISTS notam_unavailable_locations (" +
+            "location text PRIMARY KEY)"
+
         const val CREATE_NOTAMS = "CREATE TABLE IF NOT EXISTS notams (" +
             "fnsid bigint PRIMARY KEY, correlationid bigint, issuedtimestamp timestamp, " +
             "storedtimestamp timestamp, updatedtimestamp timestamp, validfromtimestamp timestamp, " +

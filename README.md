@@ -37,7 +37,9 @@ meanings, so FlightIntel-api and the app need no changes.
   always had them: `DOM`, `INTL`, `MIL`, `LMIL`, `FDC`.
 
 Its own state, when it last polled and last loaded everything, is in the
-`nms_sync_state` table.
+`nms_sync_state` table. The locations in `NMS_SKIP_LOCATIONS` are recorded in
+`notam_unavailable_locations` when it starts, so FlightIntel-api can tell the
+app that their NOTAMs are unavailable, rather than that there are none.
 
 ## Settings
 

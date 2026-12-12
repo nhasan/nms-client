@@ -20,6 +20,7 @@ fun main(args: Array<String>) {
 
     val store = NotamStore(config.dbUrl, config.dbUser, config.dbPassword)
     store.ensureSchema()
+    store.setUnavailable(config.skipLocations)
     val syncer = Syncer(
         NmsClient(config.baseUrl, config.clientId, config.clientSecret),
         store,
