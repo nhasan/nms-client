@@ -39,6 +39,9 @@ import java.time.ZoneOffset
 import java.util.Base64
 import java.util.zip.GZIPOutputStream
 import org.slf4j.LoggerFactory
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.Json
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -305,6 +308,46 @@ class SyncTest {
             logger.detachAppender(events)
             logger.level = null
         }
+    }
+
+    /** A full load, then a change poll bringing [changes], as NMS staging sent ORD's on 2026-12-12 */
+    private fun pollAfterFullLoad(changes: String) {
+        clock.now = Instant.parse("2026-12-12T06:20:00Z")
+        nms.fullLoad = resource("synthetic-aixm.xml")
+        syncer.runOnce()
+        clock.now = clock.now.plus(Duration.ofMinutes(5))
+        nms.changes = changes
+        syncer.runOnce()
+    }
+
+    @Test
+    fun changePollsPairDomesticNotamsWithTheirIcaoTwins() {
+        pollAfterFullLoad(resource("staging-crossover-sample.json").decodeToString())
+        // Each closure once, as the domestic NOTAM naming its ICAO twin
+        val rows = apiNotams("ORD").map { it["notamID"] to it["xoverNotamID"] }.toSet()
+        assertEquals(setOf("12/324" to "A5420/26", "12/325" to "A5421/26"), rows)
+        // And the twin names it back, with the accountability each gives
+        connection().use { conn ->
+            conn.createStatement().executeQuery(
+                "select notamid, xovernotamid, xovernotamaccountability from notams where notamid in ('12/325', 'A5421/26') order by notamid"
+            ).use { rs ->
+                assertTrue(rs.next()); assertEquals(listOf("12/325", "A5421/26", "KORD"), (1..3).map(rs::getString))
+                assertTrue(rs.next()); assertEquals(listOf("A5421/26", "12/325", "ORD"), (1..3).map(rs::getString))
+            }
+        }
+    }
+
+    @Test
+    fun notamsThatOnlyLookAlikeAreNotPaired() {
+        // A second domestic NOTAM with the same text and times as 12/325
+        val sample = resource("staging-crossover-sample.json").decodeToString()
+        val features = Json.parseToJsonElement(sample).jsonObject["data"]!!.jsonObject["geojson"]!!.jsonArray
+        val twin = features.single { "\"12/325\"" in it.toString() }.toString()
+            .replace("\"12/325\"", "\"12/326\"").replace("NMS_ID_", "NMS_ID_9")
+        pollAfterFullLoad(sample.replaceFirst("\"geojson\": [", "\"geojson\": [$twin,"))
+        val rows = apiNotams("ORD").map { it["notamID"] to it["xoverNotamID"] }.toSet()
+        // 12/324 and A5420/26 still pair; neither 12/325 nor 12/326 takes A5421/26
+        assertEquals(setOf("12/324" to "A5420/26", "12/325" to null, "12/326" to null, "A5421/26" to null), rows)
     }
 
     @Test

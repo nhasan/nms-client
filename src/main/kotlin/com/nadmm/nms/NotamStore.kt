@@ -145,6 +145,25 @@ class NotamStore(private val connect: () -> Connection) {
     }
 
     /** Removes NOTAMs that have ended by [now], or are cancelled or expired, as fns-client did. */
+    /**
+     * Pairs domestic NOTAMs with their ICAO twins where they aren't linked,
+     * and returns how many pairs it made.
+     *
+     * A domestic NOTAM issued in ICAO form too is linked to its twin by
+     * `xovernotamid` and `xovernotamaccountability`, each naming the other, as
+     * the full load gives them; FlightIntel-api then shows the pair once. Change
+     * polls don't give the link, so this makes it: a DOM and an INTL NOTAM at
+     * the same location, with the same text and the same start and end, and
+     * neither linked yet. Only when each has exactly one such match, so NOTAMs
+     * that merely look alike are never paired. NOTAMs from the full load are
+     * linked already, or have no twin.
+     */
+    fun pairCrossOvers(): Int = connect().use { conn ->
+        conn.createStatement().use { st ->
+            st.executeQuery(PAIR_CROSS_OVERS).use { rs -> if (rs.next()) rs.getInt(1) else 0 }
+        }
+    }
+
     /** A NOTAM removed from the table, as pilots know it and where */
     data class Removed(val notamId: String?, val location: String?)
 
@@ -247,6 +266,41 @@ class NotamStore(private val connect: () -> Connection) {
 
         /** As fns-client creates it, with the FNS ID widened to bigint. */
         private const val RETURNING = "RETURNING notamid, locationdesignator"
+
+        private const val PAIR_CROSS_OVERS = """
+            WITH candidates AS (
+                SELECT fnsid, notamid, notamaccountability, classification, locationdesignator,
+                       notamtext, validfromtimestamp, validtotimestamp
+                FROM notams
+                WHERE xovernotamid IS NULL AND classification IN ('DOM', 'INTL')
+            ),
+            matches AS (
+                SELECT d.fnsid AS dom, d.notamid AS dom_number, d.notamaccountability AS dom_account,
+                       i.fnsid AS intl, i.notamid AS intl_number, i.notamaccountability AS intl_account
+                FROM candidates d JOIN candidates i
+                  ON d.classification = 'DOM' AND i.classification = 'INTL'
+                 AND d.locationdesignator = i.locationdesignator
+                 AND d.notamtext = i.notamtext
+                 AND d.validfromtimestamp IS NOT DISTINCT FROM i.validfromtimestamp
+                 AND d.validtotimestamp IS NOT DISTINCT FROM i.validtotimestamp
+            ),
+            pairs AS (
+                SELECT * FROM matches m
+                WHERE (SELECT count(*) FROM matches o WHERE o.dom = m.dom) = 1
+                  AND (SELECT count(*) FROM matches o WHERE o.intl = m.intl) = 1
+            ),
+            domestic AS (
+                UPDATE notams n SET xovernotamid = p.intl_number, xovernotamaccountability = p.intl_account
+                FROM pairs p WHERE n.fnsid = p.dom
+                RETURNING 1
+            ),
+            international AS (
+                UPDATE notams n SET xovernotamid = p.dom_number, xovernotamaccountability = p.dom_account
+                FROM pairs p WHERE n.fnsid = p.intl
+                RETURNING 1
+            )
+            SELECT (SELECT count(*) FROM domestic), (SELECT count(*) FROM international)
+        """
 
         const val CREATE_NOTAMS = "CREATE TABLE IF NOT EXISTS notams (" +
             "fnsid bigint PRIMARY KEY, correlationid bigint, issuedtimestamp timestamp, " +
