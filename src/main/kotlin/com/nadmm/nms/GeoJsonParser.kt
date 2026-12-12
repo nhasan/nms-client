@@ -54,20 +54,25 @@ class GeoJsonParser {
         }
         val features = (root["data"] as? JsonObject)?.get("geojson") as? JsonArray ?: return emptyList()
         return features.mapNotNull { feature ->
-            val notam = (feature as? JsonObject)
-                ?.obj("properties")?.obj("coreNOTAMData")?.obj("notam")
-            notam?.let(::toNotam).also {
+            val core = (feature as? JsonObject)?.obj("properties")?.obj("coreNOTAMData")
+            core?.let(::toNotam).also {
                 if (it == null) log.warn("Skipping GeoJSON feature without a usable NOTAM: {}", feature.toString().take(200))
             }
         }
     }
 
-    private fun toNotam(n: JsonObject): Notam? {
+    private fun toNotam(core: JsonObject): Notam? {
+        val n = core.obj("notam") ?: return null
         val fnsId = Notam.fnsIdOf(n.string("id")) ?: return null
         val text = n.string("text") ?: return null
         val issued = Times.instant(n.string("issued"))
         val (end, endEstimated) = Times.parse(n.string("effectiveEnd"))
         val classification = Notam.normalizeClassification(n.string("classification"))
+        val icaoText = (core["notamTranslation"] as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }
+            ?.firstOrNull { it.string("type") == "ICAO" }
+            ?.string("formattedText")
+            ?.let(NotamText::decodeIcao)
         // NMS sends "estimated": "True"; the others are older APIs' names
         val estimated = n.string("estimated", "estimatedEnd", "effectiveEndEstimated")
             ?.let { it.equals("Y", true) || it.equals("true", true) } ?: false
@@ -96,6 +101,19 @@ class GeoJsonParser {
             xoverAccountability = n.string("xoveraccountID", "xoverAccountID", "xoverAccountId"),
             icaoLocation = n.string("icaoLocation"),
             status = n.string("status")?.let(::statusOf) ?: AixmParser.statusOf(n.string("type")),
+            schedule = n.string("schedule"),
+            qLine = Notam.QLine(
+                fir = n.string("affectedFir", "affectedFIR"),
+                code = n.string("selectionCode"),
+                traffic = n.string("traffic"),
+                purpose = n.string("purpose"),
+                scope = n.string("scope"),
+                lowerFl = n.string("minimumFl", "minimumFL"),
+                upperFl = n.string("maximumFl", "maximumFL"),
+                coordinates = n.string("coordinates"),
+                radius = n.string("radius"),
+            ).filledFrom(icaoText),
+            icaoText = icaoText,
         )
     }
 

@@ -84,6 +84,68 @@ class ParserTest {
     }
 
     @Test
+    fun aixmDetails() {
+        val notams = ArrayList<Notam>()
+        AixmParser().parse(resource("nms-aixm-initial-load.xml")) { notams += it }
+        assertEquals("Daily:1100-0001~DLY 1100-0001", notams.single { it.schedule != null }.schedule)
+        // The FAA's sample has no Q-line, and only a LOCAL_FORMAT translation
+        val rwy = notams.single { it.notamId == "08/430" }
+        assertEquals(Notam.QLine(), rwy.qLine)
+        assertNull(rwy.icaoText)
+        // The Q-line as AIXM 5.1's NOTAM gives it, should the full load have it
+        val xml = resource("nms-aixm-initial-load.xml").readBytes().decodeToString().replace(
+            "<event:location>8WC</event:location>",
+            "<event:affectedFIR>ZKC</event:affectedFIR><event:selectionCode>QMRLT</event:selectionCode>" +
+                "<event:traffic>IV</event:traffic><event:purpose>BO</event:purpose><event:scope>A</event:scope>" +
+                "<event:minimumFL>000</event:minimumFL><event:maximumFL>999</event:maximumFL>" +
+                "<event:coordinates>3755N09044W</event:coordinates><event:radius>005</event:radius>" +
+                "<event:location>8WC</event:location>",
+        )
+        val withQLine = ArrayList<Notam>()
+        AixmParser().parse(xml.byteInputStream()) { withQLine += it }
+        assertEquals(
+            Notam.QLine("ZKC", "QMRLT", "IV", "BO", "A", "000", "999", "3755N09044W", "005"),
+            withQLine.single { it.notamId == "08/430" }.qLine,
+        )
+    }
+
+    @Test
+    fun aixmIcaoText() {
+        // The ICAO translation, as NMS gives it: CRLF line ends, spaces before them, references
+        val xml = resource("nms-aixm-initial-load.xml").readBytes().decodeToString().replace(
+            "<event:type>LOCAL_FORMAT</event:type><event:simpleText>!STL 08/430",
+            "<event:type>ICAO</event:type><event:formattedText>08/430 NOTAMN \r\n" +
+                "Q) STL/QMRLT/IV/BO/A/000/999/3792N09073W005 \r\nA) K8WC \r\n\r\nE) RWY 20 O&amp;apos;HARE</event:formattedText>" +
+                "<event:simpleText>!STL 08/430",
+        )
+        val notams = ArrayList<Notam>()
+        AixmParser().parse(xml.byteInputStream()) { notams += it }
+        val rwy = notams.single { it.notamId == "08/430" }
+        assertEquals("08/430 NOTAMN\nQ) STL/QMRLT/IV/BO/A/000/999/3792N09073W005\nA) K8WC\n\nE) RWY 20 O'HARE", rwy.icaoText)
+        // Its Q-line, from the ICAO text's
+        assertEquals(Notam.QLine("STL", "QMRLT", "IV", "BO", "A", "000", "999", "3792N09073W", "005"), rwy.qLine)
+    }
+
+    @Test
+    fun geoJsonDetails() {
+        // ORD's runway closure, as NMS staging sent it on 2026-12-12
+        val notams = GeoJsonParser().parse(resource("staging-crossover-sample.json").readBytes().decodeToString())
+        val dom = notams.single { it.notamId == "12/325" }
+        // NMS's fields give ZAU, the code, purpose, levels and radius; the
+        // traffic, scope and centre come from the ICAO text's Q) line
+        assertEquals(Notam.QLine("ZAU", "QMRLC", "IV", "NBO", "A", "000", "999", "4158N08754W", "5"), dom.qLine)
+        assertEquals(
+            "12/325 NOTAMN\nQ) KZAU/QMRLC/IV/NBO/A/000/999/4158N08754W005\nA) KORD\nB) 2612120610\n" +
+                "C) 2612120900\n\nE) RWY 10L/28R CLSD",
+            dom.icaoText,
+        )
+        // An empty part of the Q) line stays empty: the ICAO twin's gives no traffic
+        val twin = notams.single { it.notamId == "A5421/26" }
+        assertEquals("4158N08754W", twin.qLine.coordinates)
+        assertNull(twin.qLine.traffic)
+    }
+
+    @Test
     fun bothFormatsAgree() {
         // The same NOTAM, from the full load and from a change poll
         val fromAixm = ArrayList<Notam>().also { list ->
@@ -92,8 +154,9 @@ class ParserTest {
         val fromGeoJson = GeoJsonParser().parse(resource("nms-geojson-response.json").readBytes().decodeToString())
         for (g in fromGeoJson) {
             val a = fromAixm[g.fnsId] ?: continue
-            // The AIXM sample has no ICAO location for one of them
-            assertEquals(g.copy(icaoLocation = a.icaoLocation), a)
+            // The AIXM sample has no ICAO location for one of them, and the
+            // GeoJSON sample, older than NMS, none of the details
+            assertEquals(g.copy(icaoLocation = a.icaoLocation, schedule = a.schedule, qLine = a.qLine, icaoText = a.icaoText), a)
         }
     }
 

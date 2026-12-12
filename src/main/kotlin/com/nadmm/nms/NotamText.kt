@@ -24,6 +24,14 @@ import java.nio.charset.Charset
 /** NOTAM text as it should be stored. */
 object NotamText {
     private val reference = Regex("&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|amp|lt|gt|quot|apos);")
+    /**
+     * The ICAO format of a NOTAM, decoded as [decode] does, its lines ending
+     * in a newline alone and without the spaces NMS leaves at their ends.
+     */
+    fun decodeIcao(text: String): String =
+        decode(text).replace("\r\n", "\n").replace('\r', '\n')
+            .lines().joinToString("\n") { it.trimEnd() }.trim()
+
     private val windows1252: Charset = Charset.forName("windows-1252")
     private const val MAX_PASSES = 3
 

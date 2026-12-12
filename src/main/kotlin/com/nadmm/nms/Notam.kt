@@ -50,7 +50,60 @@ data class Notam(
     /** The ICAO form of [location], such as KEWR. */
     val icaoLocation: String?,
     val status: Status,
+    /** Item D: when, within its period, it's in effect, such as MON-FRI 1200-2200. */
+    val schedule: String? = null,
+    /** Its Q-line, as far as it's given. */
+    val qLine: QLine = QLine(),
+    /** The whole NOTAM in ICAO format, Q-line and all, as NMS translates it. */
+    val icaoText: String? = null,
 ) {
+    /**
+     * A NOTAM's Q-line, as NMS gives its parts: the FIR, the Q-code (such as
+     * QMRLC, runway closed), the traffic it concerns (I, V or IV), its purpose
+     * and scope, the lower and upper flight levels (000 and 999 for all), and
+     * the centre and radius in NM of the area it covers (4158N08754W, 005).
+     */
+    data class QLine(
+        val fir: String? = null,
+        val code: String? = null,
+        val traffic: String? = null,
+        val purpose: String? = null,
+        val scope: String? = null,
+        val lowerFl: String? = null,
+        val upperFl: String? = null,
+        val coordinates: String? = null,
+        val radius: String? = null,
+    ) {
+        /**
+         * This Q-line with the parts it lacks taken from the Q) line of
+         * [icaoText], the NOTAM in ICAO format, which NMS often gives whole
+         * when it leaves parts out of the fields:
+         * `Q) KZAU/QMRLC/IV/NBO/A/000/999/4158N08754W005`.
+         */
+        fun filledFrom(icaoText: String?): QLine {
+            val line = icaoText?.lines()?.firstOrNull { it.trimStart().startsWith("Q)") } ?: return this
+            val parts = line.substringAfter("Q)").trim().split('/').map { it.trim().ifEmpty { null } }
+            if (parts.size != 8) return this
+            val area = parts[7]?.let { AREA.matchEntire(it) }
+            return QLine(
+                fir = fir ?: parts[0],
+                code = code ?: parts[1],
+                traffic = traffic ?: parts[2],
+                purpose = purpose ?: parts[3],
+                scope = scope ?: parts[4],
+                lowerFl = lowerFl ?: parts[5],
+                upperFl = upperFl ?: parts[6],
+                coordinates = coordinates ?: area?.groupValues?.get(1),
+                radius = radius ?: area?.groupValues?.get(2)?.ifEmpty { null },
+            )
+        }
+
+        private companion object {
+            /** A centre and radius: 4158N08754W005 */
+            val AREA = Regex("(\\d{4}[NS]\\d{5}[EW])(\\d{3})?")
+        }
+    }
+
     enum class Status { ACTIVE, CANCELLED, EXPIRED }
 
     companion object {

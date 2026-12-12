@@ -131,12 +131,23 @@ class Syncer(
         lastFullLoadAttempt = startedAt
         var unreadable = 0
         var leftOut = 0
+        // How much of the detail the full load gives, which its sample didn't show
+        var withQLine = 0
+        var withIcaoText = 0
         val stored = client.fullLoad().use { input ->
             store.replaceAll({ sink ->
-                unreadable = aixm.parse(input) { notam -> if (isSkipped(notam)) leftOut++ else sink(notam) }
+                unreadable = aixm.parse(input) { notam ->
+                    if (isSkipped(notam)) {
+                        leftOut++
+                    } else {
+                        if (notam.qLine.code != null) withQLine++
+                        if (notam.icaoText != null) withIcaoText++
+                        sink(notam)
+                    }
+                }
             }, startedAt, clock.instant())
         }
-        return "${count(stored)} stored" +
+        return "${count(stored)} stored (${count(withQLine)} with a Q-line, ${count(withIcaoText)} with ICAO text)" +
             (if (unreadable > 0) ", ${count(unreadable)} unreadable" else "") +
             (if (leftOut > 0) ", ${count(leftOut)} left out at skipped locations" else "")
     }

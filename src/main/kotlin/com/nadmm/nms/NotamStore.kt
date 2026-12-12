@@ -48,6 +48,8 @@ class NotamStore(private val connect: () -> Connection) {
     fun ensureSchema() = connect().use { conn ->
         conn.createStatement().use { st ->
             st.execute(CREATE_NOTAMS)
+            // Added since the table was first made, to one made before
+            DETAIL_COLUMNS.forEach { st.execute("ALTER TABLE notams ADD COLUMN IF NOT EXISTS $it text") }
             st.execute(
                 "CREATE TABLE IF NOT EXISTS nms_sync_state (" +
                     "id smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1), " +
@@ -203,8 +205,9 @@ class NotamStore(private val connect: () -> Connection) {
         "INSERT INTO $table (fnsid, correlationid, issuedtimestamp, storedtimestamp, updatedtimestamp, " +
             "validfromtimestamp, validtotimestamp, classification, locationdesignator, notamaccountability, " +
             "notamtext, aixmnotammessage, status, validtoestimated, notamid, xovernotamid, " +
-            "xovernotamaccountability, icaolocation) " +
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?) " +
+            "xovernotamaccountability, icaolocation, ${DETAIL_COLUMNS.joinToString(", ")}) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, " +
+            DETAIL_COLUMNS.joinToString(", ") { "?" } + ") " +
             "ON CONFLICT (fnsid) DO UPDATE SET " +
             UPDATED_COLUMNS.joinToString(", ") { column ->
                 // Change polls carry no cross-over NOTAM, which the full load
@@ -236,6 +239,11 @@ class NotamStore(private val connect: () -> Connection) {
         ps.setText(++i, n.xoverNotamId, 12)
         ps.setText(++i, n.xoverAccountability, 12)
         ps.setText(++i, n.icaoLocation, 12)
+        // As DETAIL_COLUMNS lists them
+        listOf(
+            n.schedule, n.qLine.fir, n.qLine.code, n.qLine.traffic, n.qLine.purpose, n.qLine.scope,
+            n.qLine.lowerFl, n.qLine.upperFl, n.qLine.coordinates, n.qLine.radius, n.icaoText,
+        ).forEach { ps.setText(++i, it, null) }
     }
 
     /** Sets [value], cut to the column's [limit] so one odd value can't fail the batch. */
@@ -257,12 +265,21 @@ class NotamStore(private val connect: () -> Connection) {
 
         private val KEPT_WHEN_MISSING = setOf("xovernotamid", "xovernotamaccountability")
 
+        /**
+         * What NMS tells of a NOTAM beyond what fns-client stored: its schedule,
+         * its Q-line and its ICAO text. All text; bound in this order.
+         */
+        private val DETAIL_COLUMNS = listOf(
+            "schedule", "affectedfir", "selectioncode", "traffic", "purpose", "scope",
+            "minimumfl", "maximumfl", "coordinates", "radius", "icaotext",
+        )
+
         private val UPDATED_COLUMNS = listOf(
             "correlationid", "updatedtimestamp", "validfromtimestamp", "validtotimestamp",
             "classification", "locationdesignator", "notamaccountability", "notamtext",
             "aixmnotammessage", "status", "validtoestimated", "notamid", "xovernotamid",
             "xovernotamaccountability", "icaolocation",
-        )
+        ) + DETAIL_COLUMNS
 
         /** As fns-client creates it, with the FNS ID widened to bigint. */
         private const val RETURNING = "RETURNING notamid, locationdesignator"
