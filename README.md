@@ -138,7 +138,15 @@ taken from them:
   aren't in change polls; they're removed once their end time passes.
 - **Estimated ends** are `"estimated": "True"`.
 - **Cross-over NOTAMs** aren't in change polls at all. The full load gives
-  them, and change polls keep them rather than blank them.
+  them, and change polls keep them rather than blank them. A domestic NOTAM
+  issued since the last full load, and its ICAO twin, would then both show in
+  the app (on 2026-12-12, ORD's 12/325 and A5421/26 for one runway closure),
+  so after each change poll nms-client pairs them itself: a DOM and an INTL
+  NOTAM, neither linked yet, at the same location, with the same text and the
+  same start and end, each naming the other as the full load would. Only
+  one-to-one matches are paired; FDC NOTAMs, worded differently from their
+  twins, wait for the next full load. On 2026-12-12, 175 such pairs had built
+  up since the full load, all from change polls.
 
 A full load from staging, the same day, ran end to end into a throwaway
 Postgres: the file came from NMS's content endpoint with the token, and

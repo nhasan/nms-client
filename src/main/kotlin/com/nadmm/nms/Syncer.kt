@@ -154,8 +154,11 @@ class Syncer(
             leftOut.forEach { log.debug("Left out: {} at {}", it.notamId, it.location) }
         }
         val stored = store.upsert(notams, startedAt, clock.instant())
+        // Change polls don't link a domestic NOTAM to its ICAO twin, as the full load does
+        val paired = store.pairCrossOvers()
         return "${count(notams.size)} changed, ${count(stored)} stored" +
-            if (leftOut.isNotEmpty()) ", ${count(leftOut.size)} left out at skipped locations" else ""
+            (if (paired > 0) ", ${count(paired)} paired with ICAO twins" else "") +
+            (if (leftOut.isNotEmpty()) ", ${count(leftOut.size)} left out at skipped locations" else "")
     }
 
     private fun count(n: Int) = String.format(Locale.US, "%,d", n)
