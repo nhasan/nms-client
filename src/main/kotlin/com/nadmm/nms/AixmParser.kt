@@ -66,6 +66,8 @@ class AixmParser {
     private fun readMessage(reader: XMLStreamReader, id: String?): Notam? {
         val fields = HashMap<String, String>()
         val endIndeterminate = arrayOf<String?>(null)
+        // The type of the translation being read: its formatted text is kept when ICAO
+        var translationType: String? = null
         // The names of the open elements within the message, innermost last
         val path = ArrayList<String>()
         while (reader.hasNext()) {
@@ -80,8 +82,13 @@ class AixmParser {
                     val text = reader.elementText.trim()
                     // getElementText moved past the end tag
                     path.removeAt(path.size - 1)
-                    // The first of each, as fns-client took the first time slice
-                    if (text.isNotEmpty()) fields.putIfAbsent(key, text)
+                    when {
+                        text.isEmpty() -> {}
+                        key == TRANSLATION_TYPE -> translationType = text
+                        key == TRANSLATION_TEXT -> if (translationType == "ICAO") fields.putIfAbsent("icaoText", text)
+                        // The first of each, as fns-client took the first time slice
+                        else -> fields.putIfAbsent(key, text)
+                    }
                 }
                 XMLStreamConstants.END_ELEMENT -> {
                     if (path.isEmpty()) break
@@ -102,6 +109,11 @@ class AixmParser {
     /** The field an element holds, from its name and where it is, or null for one not needed. */
     private fun keyFor(name: String, parent: String?, path: List<String>): String? = when (parent) {
         "NOTAM" -> if (name in NOTAM_FIELDS) name else null
+        "NOTAMTranslation" -> when (name) {
+            "type" -> TRANSLATION_TYPE
+            "formattedText" -> TRANSLATION_TEXT
+            else -> null
+        }
         "EventExtension" -> if (name in EXTENSION_FIELDS) name else null
         "TimePeriod" -> if ("EventTimeSlice" in path && "validTime" in path) {
             when (name) {
@@ -118,6 +130,7 @@ class AixmParser {
         val (begin, _) = Times.parse(f["begin"] ?: f["effectiveStart"])
         val (end, endEstimated) = Times.parse(f["end"] ?: f["effectiveEnd"])
         val classification = Notam.normalizeClassification(f["classification"])
+        val icaoText = f["icaoText"]?.let(NotamText::decodeIcao)
         return Notam(
             fnsId = fnsId,
             issued = issued,
@@ -135,6 +148,19 @@ class AixmParser {
             xoverAccountability = f["xoveraccountID"],
             icaoLocation = f["icaoLocation"],
             status = statusOf(f["type"]),
+            schedule = f["schedule"],
+            qLine = Notam.QLine(
+                fir = f["affectedFIR"],
+                code = f["selectionCode"],
+                traffic = f["traffic"],
+                purpose = f["purpose"],
+                scope = f["scope"],
+                lowerFl = f["minimumFL"],
+                upperFl = f["maximumFL"],
+                coordinates = f["coordinates"],
+                radius = f["radius"],
+            ).filledFrom(icaoText),
+            icaoText = icaoText,
         )
     }
 
@@ -144,8 +170,12 @@ class AixmParser {
 
         private val NOTAM_FIELDS = setOf(
             "series", "number", "year", "type", "issued", "location",
-            "effectiveStart", "effectiveEnd", "text",
+            "effectiveStart", "effectiveEnd", "text", "schedule",
+            "affectedFIR", "selectionCode", "traffic", "purpose", "scope",
+            "minimumFL", "maximumFL", "coordinates", "radius",
         )
+        private const val TRANSLATION_TYPE = "translation.type"
+        private const val TRANSLATION_TEXT = "translation.formattedText"
         private val EXTENSION_FIELDS = setOf(
             "classification", "accountId", "lastUpdated", "icaoLocation",
             "xovernotamID", "xoveraccountID",

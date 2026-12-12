@@ -117,6 +117,17 @@ In `notamtext`, the character references NMS leaves in the text are decoded, so 
 | `validtoestimated` | `Y` when a given end has `indeterminatePosition="unknown"` or ends in EST | `Y` when `estimated` is `True` |
 | `status` | `CANCELLED` for a cancelling NOTAM (type C), else `ACTIVE` | the same, or a `status` field when there is one |
 | `correlationid`, `aixmnotammessage`, `storedtimestamp` | -1, as fns-client stored for full loads; null, as nothing reads it; when it was stored | the same |
+| `schedule` | `event:schedule`, as given, such as `Daily:1100-0001~DLY 1100-0001` | `schedule` |
+| `affectedfir`, `selectioncode`, `traffic`, `purpose`, `scope`, `minimumfl`, `maximumfl`, `coordinates`, `radius` | the Q-line: `event:affectedFIR`, `selectionCode`, `traffic`, `purpose`, `scope`, `minimumFL`, `maximumFL`, `coordinates`, `radius` | `affectedFir`, `selectionCode`, `traffic`, `purpose`, `scope`, `minimumFl`, `maximumFl`, `coordinates`, `radius` |
+| `icaotext` | the ICAO translation's `event:formattedText` | the ICAO `notamTranslation`'s `formattedText` |
+
+The columns from `schedule` on are nms-client's own, all text, added to an
+existing table at start-up. NMS often leaves parts of the Q-line out of its
+fields while its ICAO text gives the line whole (`Q) KZAU/QMRLC/IV/NBO/A/000/999/4158N08754W005`),
+so a part missing from the fields is taken from there. The ICAO text is
+decoded as `notamtext` is, with plain newlines. The FAA's sample of the full
+load had no Q-line and no ICAO translation; the full load's log line says how
+many NOTAMs came with each.
 
 Times are stored as UTC in columns without a time zone, as before.
 

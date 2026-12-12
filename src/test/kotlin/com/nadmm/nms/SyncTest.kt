@@ -292,7 +292,7 @@ class SyncTest {
             nms.fullLoad = resource("nms-aixm-initial-load.xml")
             syncer.runOnce()
             val full = events.list.single { it.level == Level.INFO }.formattedMessage
-            assertTrue(Regex("""^Full load \(none yet\): 2 stored; removed 0 ended; 2 held; took \d+\.\d s$""").matches(full), full)
+            assertTrue(Regex("""^Full load \(none yet\): 2 stored \(0 with a Q-line, 0 with ICAO text\); removed 0 ended; 2 held; took \d+\.\d s$""").matches(full), full)
 
             // At debug level, the NOTAMs a change poll brings
             events.list.clear()
@@ -334,6 +334,33 @@ class SyncTest {
                 assertTrue(rs.next()); assertEquals(listOf("12/325", "A5421/26", "KORD"), (1..3).map(rs::getString))
                 assertTrue(rs.next()); assertEquals(listOf("A5421/26", "12/325", "ORD"), (1..3).map(rs::getString))
             }
+        }
+    }
+
+    @Test
+    fun detailsAreStored() {
+        pollAfterFullLoad(resource("staging-crossover-sample.json").decodeToString())
+        connection().use { conn ->
+            conn.createStatement().executeQuery(
+                "select selectioncode, traffic, minimumfl, maximumfl, radius, icaotext from notams where notamid = '12/325'"
+            ).use { rs ->
+                assertTrue(rs.next())
+                assertEquals(listOf("QMRLC", "IV", "000", "999", "5"), (1..5).map(rs::getString))
+                assertTrue(rs.getString(6).startsWith("12/325 NOTAMN\nQ) KZAU/QMRLC"))
+            }
+        }
+    }
+
+    @Test
+    fun anOlderTableGainsTheDetailColumns() {
+        connection().use { conn ->
+            conn.createStatement().execute("ALTER TABLE notams DROP COLUMN schedule, DROP COLUMN icaotext")
+        }
+        store.ensureSchema()
+        connection().use { conn ->
+            conn.createStatement().executeQuery(
+                "select count(*) from information_schema.columns where table_name = 'notams' and column_name in ('schedule', 'icaotext')"
+            ).use { rs -> rs.next(); assertEquals(2, rs.getInt(1)) }
         }
     }
 
