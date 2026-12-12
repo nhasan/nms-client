@@ -97,7 +97,7 @@ D-ATIS client's Dockerfile builds it with Maven. Tags:
 |---|---|
 | `nms-client-flightintel` | the version in `build.gradle.kts`, and `latest` |
 | `flightintel-api` | the version in `package.json`, and `latest` |
-| `tdes-client-flightintel` | `git-<commit>`, as its version is a snapshot, and `latest` |
+| `tdes-client-flightintel` | the version in `pom.xml`, and `latest` |
 
 `IMAGE_PREFIX` changes the Docker Hub account (default `pr0t0n`). After
 pushing, run `deploy.sh` on the server to use the new images.
