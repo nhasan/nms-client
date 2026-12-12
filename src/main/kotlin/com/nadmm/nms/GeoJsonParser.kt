@@ -90,7 +90,7 @@ class GeoJsonParser {
             classification = classification,
             location = n.string("location"),
             accountability = n.string("accountId"),
-            text = text,
+            text = NotamText.decode(text),
             notamId = Notam.formatNotamId(classification, n.string("series"), n.string("number"), n.string("year"), issued),
             xoverNotamId = n.string("xovernotamID", "xoverNotamID", "xoverNotamId"),
             xoverAccountability = n.string("xoveraccountID", "xoverAccountID", "xoverAccountId"),

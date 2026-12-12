@@ -129,7 +129,7 @@ class AixmParser {
             classification = classification,
             location = f["location"],
             accountability = f["accountId"],
-            text = f["text"],
+            text = f["text"]?.let(NotamText::decode),
             notamId = Notam.formatNotamId(classification, f["series"], f["number"], f["year"], issued),
             xoverNotamId = f["xovernotamID"],
             xoverAccountability = f["xoveraccountID"],

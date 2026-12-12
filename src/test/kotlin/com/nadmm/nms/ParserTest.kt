@@ -69,6 +69,21 @@ class ParserTest {
     }
 
     @Test
+    fun characterReferencesAreDecoded() {
+        // The full load's XML carries them escaped once more
+        val xml = resource("nms-aixm-initial-load.xml").readBytes().decodeToString()
+            .replace("<event:text>RWY 20 RWY END ID LGT U/S</event:text>",
+                "<event:text>RWY 20 O&amp;apos;HARE CTC 405&amp;amp;#8209;681</event:text>")
+        val fromAixm = ArrayList<Notam>()
+        AixmParser().parse(xml.byteInputStream()) { fromAixm += it }
+        assertEquals("RWY 20 O'HARE CTC 405\u2011681", fromAixm.single { it.fnsId == 1757609538792382 }.text)
+
+        val json = resource("nms-geojson-response.json").readBytes().decodeToString()
+            .replace("\"text\": \"RWY 20 RWY END ID LGT U/S\"", "\"text\": \"RWY 20 O&apos;HARE\"")
+        assertEquals("RWY 20 O'HARE", GeoJsonParser().parse(json)[0].text)
+    }
+
+    @Test
     fun bothFormatsAgree() {
         // The same NOTAM, from the full load and from a change poll
         val fromAixm = ArrayList<Notam>().also { list ->
