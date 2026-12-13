@@ -22,10 +22,18 @@ meanings, so FlightIntel-api and the app need no changes.
   updated, unless the table holds a newer copy.
 - **Full load again** every 24 hours, to catch anything change polls miss, and
   when the last poll is over 23 hours ago (NMS keeps 24 hours of changes).
-  NMS allows a full load at most once a day, so one never follows another
-  within 24 hours, and a failed one waits an hour before it's tried again. If
+  NMS allows a full load at most once a day, so one is never tried within 24
+  hours of the last that worked, nor of the last tried: a failed one may count
+  against the limit too, so it waits a day as well. Only while no NOTAMs have
+  ever been loaded is a failed one tried again sooner, after an hour. Each try
+  is noted in the database before NMS is asked, so a restart remembers it. If
   polls stopped for over 23 hours within a day of the last full load, the
   last 23 hours of changes are taken, and the next full load fills in the rest.
+- **Details kept:** the full load gives no ICAO text, and a Q-line mostly for
+  ICAO NOTAMs only. So a NOTAM keeps any detail a change poll stored for it
+  that the full load lacks, while its text is the same, and a domestic NOTAM
+  without a Q-line takes its ICAO twin's, after each full load and change
+  poll.
 - **Cleanup:** after each run, NOTAMs that have ended, and cancelling NOTAMs,
   are removed, as fns-client did.
 - **Auth:** an OAuth 2 client-credentials token from `POST /v1/auth/token`,
@@ -36,8 +44,8 @@ meanings, so FlightIntel-api and the app need no changes.
   `INTERNATIONAL`, `MILITARY`, `LOCAL_MILITARY`); they're stored as the table
   always had them: `DOM`, `INTL`, `MIL`, `LMIL`, `FDC`.
 
-Its own state, when it last polled and last loaded everything, is in the
-`nms_sync_state` table.
+Its own state, when it last polled, last loaded everything and last tried
+to, is in the `nms_sync_state` table.
 
 ## Settings
 
@@ -127,9 +135,10 @@ The columns from `schedule` on are nms-client's own, all text, added to an
 existing table at start-up. NMS often leaves parts of the Q-line out of its
 fields while its ICAO text gives the line whole (`Q) KZAU/QMRLC/IV/NBO/A/000/999/4158N08754W005`),
 so a part missing from the fields is taken from there. The ICAO text is
-decoded as `notamtext` is, with plain newlines. The FAA's sample of the full
-load had no Q-line and no ICAO translation; the full load's log line says how
-many NOTAMs came with each.
+decoded as `notamtext` is, with plain newlines. The full load's log line says
+how many NOTAMs came with each: on 2026-12-13, 49,534 of 72,383 had a Q-line
+(nearly all ICAO, military and international NOTAMs, few domestic ones), and
+none had ICAO text.
 
 Times are stored as UTC in columns without a time zone, as before.
 

@@ -34,9 +34,12 @@ import java.util.Locale
  * The regular full load also catches anything change polls might miss, such
  * as a NOTAM cancelled in a way they don't show.
  *
- * NMS allows a full load at most once a day, so one never follows another
- * within [MIN_FULL_LOAD_SPACING], and a failed one waits [FULL_LOAD_RETRY]
- * before it's tried again. If change polls stopped for longer than NMS keeps
+ * NMS allows a full load at most once a day, so one is never tried within
+ * [MIN_FULL_LOAD_SPACING] of the last that worked, nor of the last tried,
+ * even one that failed: a failed one may count against the limit too. Only
+ * while no NOTAMs have ever been loaded is a failed one tried again sooner,
+ * after [FULL_LOAD_RETRY]. Each try is noted in the database before NMS is
+ * asked, so a restart remembers it. If change polls stopped for longer than NMS keeps
  * changes, but the last full load is too recent to repeat, the changes it
  * does keep are taken, and the next full load fills in the rest.
  */
@@ -51,8 +54,6 @@ class Syncer(
     private val log = LoggerFactory.getLogger(Syncer::class.java)
     private val aixm = AixmParser()
     private val geoJson = GeoJsonParser()
-    // When a full load was last tried, whether or not it worked
-    private var lastFullLoadAttempt: Instant? = null
 
     /** What a run does: load everything, take the changes since a time, or nothing yet. */
     private sealed interface Plan {
@@ -101,10 +102,12 @@ class Syncer(
     private fun plan(state: NotamStore.SyncState, now: Instant): Plan {
         val lastFull = state.lastFullLoad
         val lastPoll = state.lastPoll
-        val attempt = lastFullLoadAttempt
-        // NMS's limit, and a pause after a failed try
+        val attempt = state.lastFullLoadAttempt
+        // NMS's limit, after the last that worked and the last tried; sooner
+        // after a failed try only while there are no NOTAMs at all
+        val retry = if (lastFull == null) FULL_LOAD_RETRY else MIN_FULL_LOAD_SPACING
         val mayLoad = (lastFull == null || Duration.between(lastFull, now) >= MIN_FULL_LOAD_SPACING)
-            && (attempt == null || Duration.between(attempt, now) >= FULL_LOAD_RETRY)
+            && (attempt == null || Duration.between(attempt, now) >= retry)
         return when {
             lastFull == null || lastPoll == null ->
                 if (mayLoad) Plan.Full("none yet")
@@ -121,14 +124,14 @@ class Syncer(
     }
 
     private fun nextFullLoad(lastFull: Instant, attempt: Instant?): Instant =
-        maxOf(lastFull.plus(MIN_FULL_LOAD_SPACING), attempt?.plus(FULL_LOAD_RETRY) ?: Instant.EPOCH)
+        maxOf(lastFull.plus(MIN_FULL_LOAD_SPACING), attempt?.plus(MIN_FULL_LOAD_SPACING) ?: Instant.EPOCH)
 
     // Never more often than NMS allows
     private val interval: Duration = maxOf(fullLoadInterval, MIN_FULL_LOAD_SPACING)
 
     /** Says what it stored */
     private fun fullLoad(startedAt: Instant): String {
-        lastFullLoadAttempt = startedAt
+        store.saveFullLoadAttempt(startedAt)
         var unreadable = 0
         var leftOut = 0
         // How much of the detail the full load gives, which its sample didn't show
@@ -167,8 +170,10 @@ class Syncer(
         val stored = store.upsert(notams, startedAt, clock.instant())
         // Change polls don't link a domestic NOTAM to its ICAO twin, as the full load does
         val paired = store.pairCrossOvers()
+        val fromTwins = store.copyTwinQLines()
         return "${count(notams.size)} changed, ${count(stored)} stored" +
             (if (paired > 0) ", ${count(paired)} paired with ICAO twins" else "") +
+            (if (fromTwins > 0) ", ${count(fromTwins)} given their ICAO twin's Q-line" else "") +
             (if (leftOut.isNotEmpty()) ", ${count(leftOut.size)} left out at skipped locations" else "")
     }
 
@@ -184,7 +189,7 @@ class Syncer(
         val MAX_CHANGE_GAP: Duration = Duration.ofHours(23)
         /** NMS allows a full load at most once a day. */
         val MIN_FULL_LOAD_SPACING: Duration = Duration.ofHours(24)
-        /** How long a failed full load waits before it's tried again. */
+        /** How long a failed full load waits before it's tried again, while no NOTAMs have been loaded. */
         val FULL_LOAD_RETRY: Duration = Duration.ofHours(1)
         private val OVERLAP = Duration.ofMinutes(1)
     }
