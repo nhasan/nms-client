@@ -127,6 +127,29 @@ class ParserTest {
     }
 
     @Test
+    fun aixmHtmlTranslation() {
+        // An HTML translation's formattedText holds XHTML, which once failed the
+        // whole full load; it's passed over, and the ICAO one still read
+        val xml = resource("nms-aixm-initial-load.xml").readBytes().decodeToString().replace(
+            "<event:type>LOCAL_FORMAT</event:type><event:simpleText>!STL 08/430",
+            "<event:type>HTML</event:type><event:formattedText><div xmlns=\"http://www.w3.org/1999/xhtml\">" +
+                "<p>RWY <b>20</b> CLSD</p></div></event:formattedText></event:NOTAMTranslation>" +
+                "</event:translation><event:translation><event:NOTAMTranslation>" +
+                "<event:type>ICAO</event:type><event:formattedText>08/430 NOTAMN\r\nE) RWY 20 CLSD</event:formattedText>" +
+                "<event:simpleText>!STL 08/430",
+        )
+        val notams = ArrayList<Notam>()
+        val skipped = AixmParser().parse(xml.byteInputStream()) { notams += it }
+        assertEquals(0, skipped)
+        val rwy = notams.single { it.notamId == "08/430" }
+        assertEquals("08/430 NOTAMN\nE) RWY 20 CLSD", rwy.icaoText)
+        // The rest of the file is read too
+        var all = 0
+        AixmParser().parse(resource("nms-aixm-initial-load.xml").readBytes().inputStream()) { all++ }
+        assertEquals(all, notams.size)
+    }
+
+    @Test
     fun geoJsonDetails() {
         // ORD's runway closure, as NMS staging sent it on 2026-12-12
         val notams = GeoJsonParser().parse(resource("staging-crossover-sample.json").readBytes().decodeToString())
