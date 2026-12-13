@@ -79,8 +79,8 @@ class AixmParser {
                     val key = keyFor(name, parent, path) ?: continue
                     if (key == "end") endIndeterminate[0] = reader.getAttributeValue(null, "indeterminatePosition")
                     if (reader.getAttributeValue(XSI, "nil") == "true") continue
-                    val text = reader.elementText.trim()
-                    // getElementText moved past the end tag
+                    val text = readText(reader).trim()
+                    // readText moved past the end tag
                     path.removeAt(path.size - 1)
                     when {
                         text.isEmpty() -> {}
@@ -104,6 +104,26 @@ class AixmParser {
             return null
         }
         return toNotam(fnsId, fields, endIndeterminate[0])
+    }
+
+    /**
+     * The text within the element [reader] is at the start of, its children's
+     * too, leaving [reader] at its end tag. Unlike getElementText, it doesn't
+     * fail on child elements, such as the XHTML in an HTML translation's
+     * formattedText.
+     */
+    private fun readText(reader: XMLStreamReader): String {
+        val text = StringBuilder()
+        var depth = 1
+        while (depth > 0 && reader.hasNext()) {
+            when (reader.next()) {
+                XMLStreamConstants.CHARACTERS, XMLStreamConstants.CDATA, XMLStreamConstants.SPACE,
+                XMLStreamConstants.ENTITY_REFERENCE -> text.append(reader.text)
+                XMLStreamConstants.START_ELEMENT -> depth++
+                XMLStreamConstants.END_ELEMENT -> depth--
+            }
+        }
+        return text.toString()
     }
 
     /** The field an element holds, from its name and where it is, or null for one not needed. */
