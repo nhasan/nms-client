@@ -41,8 +41,11 @@ class NotamStore(private val connect: () -> Connection) {
     constructor(url: String, user: String, password: String) :
         this({ DriverManager.getConnection(url, user, password) })
 
-    /** When the last change poll and the last full load began, or null if never. */
-    data class SyncState(val lastPoll: Instant?, val lastFullLoad: Instant?)
+    /**
+     * When the last change poll and the last full load that worked began, and
+     * when a full load was last tried, whether or not it worked; null if never.
+     */
+    data class SyncState(val lastPoll: Instant?, val lastFullLoad: Instant?, val lastFullLoadAttempt: Instant? = null)
 
     /** Creates the tables when missing; an existing `notams` table is left as it is. */
     fun ensureSchema() = connect().use { conn ->
@@ -55,17 +58,26 @@ class NotamStore(private val connect: () -> Connection) {
                     "id smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1), " +
                     "last_poll timestamptz, last_full_load timestamptz)"
             )
+            // Added since, so a restart remembers a full load tried
+            st.execute("ALTER TABLE nms_sync_state ADD COLUMN IF NOT EXISTS last_full_load_attempt timestamptz")
         }
     }
 
     fun syncState(): SyncState = connect().use { conn ->
         conn.createStatement().use { st ->
-            st.executeQuery("SELECT last_poll, last_full_load FROM nms_sync_state WHERE id = 1").use { rs ->
+            st.executeQuery(
+                "SELECT last_poll, last_full_load, last_full_load_attempt FROM nms_sync_state WHERE id = 1"
+            ).use { rs ->
                 if (!rs.next()) SyncState(null, null)
-                else SyncState(rs.getTimestamp(1)?.toInstant(), rs.getTimestamp(2)?.toInstant())
+                else SyncState(
+                    rs.getTimestamp(1)?.toInstant(), rs.getTimestamp(2)?.toInstant(), rs.getTimestamp(3)?.toInstant(),
+                )
             }
         }
     }
+
+    /** Notes that a full load is being tried, at [at], before anything is asked of NMS */
+    fun saveFullLoadAttempt(at: Instant) = connect().use { saveState(it, "last_full_load_attempt", at) }
 
     private fun saveState(conn: Connection, column: String, value: Instant) {
         conn.prepareStatement(
@@ -83,6 +95,11 @@ class NotamStore(private val connect: () -> Connection) {
      * holds no locks and readers see the old NOTAMs until the swap commits.
      * Refuses a load with fewer than half the NOTAMs held, as a sign of a
      * broken download; returns how many were loaded.
+     *
+     * The full load gives no ICAO text, and a Q-line only for some, so a
+     * NOTAM keeps any detail a change poll stored for it that the load lacks,
+     * while its text is the same; and a domestic NOTAM without a Q-line gets
+     * its ICAO twin's.
      */
     fun replaceAll(load: ((Notam) -> Unit) -> Unit, startedAt: Instant, now: Instant): Int = connect().use { conn ->
         conn.autoCommit = false
@@ -105,14 +122,19 @@ class NotamStore(private val connect: () -> Connection) {
             if (count == 0 || count < held / 2) {
                 throw IllegalStateException("Full load has $count NOTAMs against $held held; keeping those held")
             }
+            val kept: Int
+            val fromTwins: Int
             conn.createStatement().use { st ->
+                kept = st.executeUpdate(KEEP_DETAILS)
+                fromTwins = st.executeUpdate(copyTwinQLinesSql("notams_load"))
                 st.execute("DELETE FROM notams")
                 st.execute("INSERT INTO notams SELECT * FROM notams_load")
             }
             saveState(conn, "last_full_load", startedAt)
             saveState(conn, "last_poll", startedAt)
             conn.commit()
-            log.info("Full load replaced {} NOTAMs with {}", held, count)
+            log.info("Full load replaced {} NOTAMs with {}; {} kept details stored before, {} took their ICAO twin's Q-line",
+                held, count, kept, fromTwins)
             count
         } catch (e: Exception) {
             conn.rollback()
@@ -164,6 +186,14 @@ class NotamStore(private val connect: () -> Connection) {
         conn.createStatement().use { st ->
             st.executeQuery(PAIR_CROSS_OVERS).use { rs -> if (rs.next()) rs.getInt(1) else 0 }
         }
+    }
+
+    /**
+     * Gives domestic NOTAMs without a Q-line their ICAO twin's, and returns how
+     * many it gave one. The full load has Q-lines mostly for ICAO NOTAMs.
+     */
+    fun copyTwinQLines(): Int = connect().use { conn ->
+        conn.createStatement().use { st -> st.executeUpdate(copyTwinQLinesSql("notams")) }
     }
 
     /** A NOTAM removed from the table, as pilots know it and where */
@@ -280,6 +310,27 @@ class NotamStore(private val connect: () -> Connection) {
             "aixmnotammessage", "status", "validtoestimated", "notamid", "xovernotamid",
             "xovernotamaccountability", "icaolocation",
         ) + DETAIL_COLUMNS
+
+        /** The Q-line's columns, which an ICAO twin's give a domestic NOTAM */
+        private val Q_LINE_COLUMNS = listOf(
+            "affectedfir", "selectioncode", "traffic", "purpose", "scope", "minimumfl", "maximumfl", "coordinates", "radius",
+        )
+
+        /**
+         * In the full load's staging table, each detail the load lacks from the
+         * same NOTAM held, while its text is the same, as a change poll stored it
+         */
+        private val KEEP_DETAILS = "UPDATE notams_load l SET " +
+            DETAIL_COLUMNS.joinToString(", ") { "$it = COALESCE(l.$it, n.$it)" } +
+            " FROM notams n WHERE n.fnsid = l.fnsid AND n.notamtext IS NOT DISTINCT FROM l.notamtext AND (" +
+            DETAIL_COLUMNS.joinToString(" OR ") { "(l.$it IS NULL AND n.$it IS NOT NULL)" } + ")"
+
+        /** In [table], a domestic NOTAM's Q-line from the ICAO twin it names, when it has none */
+        private fun copyTwinQLinesSql(table: String) = "UPDATE $table d SET " +
+            Q_LINE_COLUMNS.joinToString(", ") { "$it = i.$it" } +
+            " FROM $table i WHERE d.classification = 'DOM' AND d.selectioncode IS NULL" +
+            " AND i.classification = 'INTL' AND i.selectioncode IS NOT NULL" +
+            " AND i.notamid = d.xovernotamid AND i.notamaccountability = d.xovernotamaccountability"
 
         /** As fns-client creates it, with the FNS ID widened to bigint. */
         private const val RETURNING = "RETURNING notamid, locationdesignator"

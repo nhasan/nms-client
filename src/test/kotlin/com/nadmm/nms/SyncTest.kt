@@ -420,10 +420,10 @@ class SyncTest {
         nms.fullLoad = """<?xml version="1.0"?><FeatureCollection/>""".toByteArray()
         assertFails { syncer.runOnce() }
         assertEquals(2, store.count())
-        assertEquals(state, store.syncState())
+        assertEquals(state.copy(lastFullLoadAttempt = clock.now), store.syncState())
 
-        // And, an hour later, one cut off part way
-        clock.now = clock.now.plus(Syncer.FULL_LOAD_RETRY)
+        // And, a day later, one cut off part way
+        clock.now = clock.now.plus(Syncer.MIN_FULL_LOAD_SPACING)
         nms.fullLoad = resource("nms-aixm-initial-load.xml").let { it.copyOf(it.size / 2) }
         assertFails { syncer.runOnce() }
         assertEquals(2, store.count())
@@ -485,6 +485,105 @@ class SyncTest {
         syncer.runOnce()
         assertEquals(2, nms.fullLoads)
         assertEquals(2, store.count())
+    }
+
+    @Test
+    fun aFailedFullLoadWaitsADayOnceNotamsAreHeld() {
+        nms.fullLoad = resource("nms-aixm-initial-load.xml")
+        syncer.runOnce()
+        // A day on, the full load fails
+        clock.now = clock.now.plus(Duration.ofHours(24))
+        val failedAt = clock.now
+        nms.fullLoad = """<?xml version="1.0"?><FeatureCollection/>""".toByteArray()
+        assertFails { syncer.runOnce() }
+        assertEquals(2, nms.fullLoads)
+
+        // Not again within the day, as it may have counted against NMS's limit:
+        // change polls go on meanwhile, even across a restart
+        nms.fullLoad = resource("nms-aixm-initial-load.xml")
+        for (hours in listOf(1L, 5L, 23L)) {
+            clock.now = failedAt.plus(Duration.ofHours(hours))
+            Syncer(NmsClient(nms.url, "id", "secret", clock, Duration.ZERO, Duration.ofMillis(10)), store,
+                Duration.ofHours(24), clock).runOnce()
+        }
+        assertEquals(2, nms.fullLoads)
+        assertEquals(3, nms.changeQueries.size)
+
+        // A day after the failed one
+        clock.now = failedAt.plus(Duration.ofHours(24))
+        syncer.runOnce()
+        assertEquals(3, nms.fullLoads)
+    }
+
+    @Test
+    fun aRestartRemembersTheFullLoad() {
+        nms.fullLoad = resource("nms-aixm-initial-load.xml")
+        syncer.runOnce()
+        // Restarted ten minutes on: a change poll, not another full load
+        clock.now = clock.now.plus(Duration.ofMinutes(10))
+        Syncer(NmsClient(nms.url, "id", "secret", clock, Duration.ZERO, Duration.ofMillis(10)), store,
+            Duration.ofHours(24), clock).runOnce()
+        assertEquals(1, nms.fullLoads)
+        assertEquals(1, nms.changeQueries.size)
+    }
+
+    private fun notam(fnsId: Long, number: String, classification: String, text: String, twin: String? = null,
+                      twinAccountability: String? = null, qLine: Notam.QLine = Notam.QLine(), icaoText: String? = null) =
+        Notam(
+            fnsId = fnsId, issued = clock.now, updated = clock.now, validFrom = clock.now,
+            validTo = clock.now.plus(Duration.ofDays(2)), validToEstimated = false, classification = classification,
+            location = "HLN", accountability = if (classification == "INTL") "KHLN" else "HLN", text = text,
+            notamId = number, xoverNotamId = twin, xoverAccountability = twinAccountability, icaoLocation = "KHLN",
+            status = Notam.Status.ACTIVE, qLine = qLine, icaoText = icaoText,
+        )
+
+    private fun details(number: String): List<String?> = connection().use { conn ->
+        conn.prepareStatement("select selectioncode, coordinates, icaotext from notams where notamid = ?").use { ps ->
+            ps.setString(1, number)
+            ps.executeQuery().use { rs -> rs.next(); listOf(rs.getString(1), rs.getString(2), rs.getString(3)) }
+        }
+    }
+
+    @Test
+    fun aFullLoadKeepsDetailsChangePollsStored() {
+        val qLine = Notam.QLine(code = "QMRLC", coordinates = "4636N11158W", radius = "005")
+        val icao = "12/110 NOTAMN\nQ) KZLC/QMRLC/IV/NBO/A/000/999/4636N11158W005\nE) RWY 10/28 CLSD"
+        // As a change poll stored them: the details, and ICAO text
+        store.upsert(
+            listOf(
+                notam(1, "12/110", "DOM", "RWY 10/28 CLSD", qLine = qLine, icaoText = icao),
+                notam(2, "12/111", "DOM", "TWY A CLSD", qLine = qLine, icaoText = icao),
+            ),
+            clock.now, clock.now,
+        )
+        // The full load has neither, and 12/111's text has changed since
+        store.replaceAll({ sink ->
+            sink(notam(1, "12/110", "DOM", "RWY 10/28 CLSD"))
+            sink(notam(2, "12/111", "DOM", "TWY A AND B CLSD"))
+        }, clock.now, clock.now)
+        assertEquals(listOf("QMRLC", "4636N11158W", icao), details("12/110"))
+        // Details of another version aren't kept
+        assertEquals(listOf<String?>(null, null, null), details("12/111"))
+    }
+
+    @Test
+    fun aDomesticNotamTakesItsIcaoTwinsQLine() {
+        val qLine = Notam.QLine(fir = "KZLC", code = "QMRLC", traffic = "IV", coordinates = "4636N11158W", radius = "005")
+        // As the full load gives them: the Q-line only on the ICAO twin
+        store.replaceAll({ sink ->
+            sink(notam(1, "12/110", "DOM", "RWY 10/28 CLSD", twin = "A4056/26", twinAccountability = "KHLN"))
+            sink(notam(2, "A4056/26", "INTL", "RWY 10/28 CLSD", twin = "12/110", twinAccountability = "HLN", qLine = qLine))
+            // One naming a twin that isn't there
+            sink(notam(3, "12/120", "DOM", "TWY A CLSD", twin = "A9999/26", twinAccountability = "KHLN"))
+        }, clock.now, clock.now)
+        assertEquals(listOf("QMRLC", "4636N11158W", null), details("12/110"))
+        assertEquals(listOf<String?>(null, null, null), details("12/120"))
+        // And after a change poll, for one changed since without a Q-line
+        store.upsert(listOf(notam(1, "12/110", "DOM", "RWY 10/28 CLSD", twin = "A4056/26", twinAccountability = "KHLN")),
+            clock.now, clock.now)
+        assertEquals(null, details("12/110")[0])
+        assertEquals(1, store.copyTwinQLines())
+        assertEquals("QMRLC", details("12/110")[0])
     }
 
     @Test
