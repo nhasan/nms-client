@@ -545,6 +545,33 @@ class SyncTest {
     }
 
     @Test
+    fun anIcaoTwinLedByTheLocationIsPaired() {
+        // As NMS writes many ICAO twins: the location, then the domestic text
+        store.upsert(
+            listOf(
+                notam(1, "12/310", "DOM", "NAV ILS RWY 07R CAT II NA"),
+                notam(2, "A8144/26", "INTL", "HLN NAV ILS RWY 07R CAT II NA"),
+                // Led by another location, it isn't a twin
+                notam(3, "12/311", "DOM", "NAV VOR U/S"),
+                notam(4, "A8145/26", "INTL", "BZN NAV VOR U/S"),
+            ),
+            clock.now, clock.now,
+        )
+        assertEquals(1, store.pairCrossOvers())
+        connection().use { conn ->
+            conn.createStatement().executeQuery(
+                "select notamid, xovernotamid from notams order by fnsid"
+            ).use { rs ->
+                val rows = buildList { while (rs.next()) add(rs.getString(1) to rs.getString(2)) }
+                assertEquals(
+                    listOf("12/310" to "A8144/26", "A8144/26" to "12/310", "12/311" to null, "A8145/26" to null),
+                    rows,
+                )
+            }
+        }
+    }
+
+    @Test
     fun aFullLoadKeepsDetailsChangePollsStored() {
         val qLine = Notam.QLine(code = "QMRLC", coordinates = "4636N11158W", radius = "005")
         val icao = "12/110 NOTAMN\nQ) KZLC/QMRLC/IV/NBO/A/000/999/4636N11158W005\nE) RWY 10/28 CLSD"
