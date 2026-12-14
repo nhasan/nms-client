@@ -1,8 +1,8 @@
 #!/bin/bash
 #
 # Deploys FlightIntel's backend on a server with Docker, from scratch or over
-# a running one: Postgres, nms-client, the D-ATIS client, SWAG and
-# FlightIntel-api, plus the TFR loader.
+# a running one: Postgres, nms-client, tfr-client, the D-ATIS client, SWAG
+# and FlightIntel-api.
 #
 #   deploy.sh --secrets FILE [--dir DIR] [--force-config] [--render-only]
 #
@@ -22,7 +22,6 @@ DIR=$HOME/sw/containers
 SECRETS=
 FORCE=false
 RENDER_ONLY=false
-TFR_SCRIPT_URL=https://raw.githubusercontent.com/nhasan/FlightIntel/master/tool/tfr/load_tfr.pl
 
 usage() { sed -n '3,19p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
@@ -52,15 +51,6 @@ done
 if ! $RENDER_ONLY; then
     docker compose version >/dev/null 2>&1 || fail "the Docker Compose plugin is needed"
     docker info >/dev/null 2>&1 || fail "can't reach Docker; is this user in the docker group?"
-    command -v crontab >/dev/null || fail "cron is needed, for the TFR loader"
-    # The TFR loader's modules, with the Ubuntu packages that have them
-    missing=()
-    for pair in XML::LibXML:libxml-libxml-perl XML::Parser:libxml-parser-perl \
-            LWP::UserAgent:libwww-perl LWP::Protocol::https:liblwp-protocol-https-perl \
-            HTML::Entities:libhtml-parser-perl Text::Autoformat:libtext-autoformat-perl; do
-        perl -M"${pair%%:*}" -e 1 2>/dev/null || missing+=("${pair##*:}")
-    done
-    [ ${#missing[@]} -eq 0 ] || fail "Perl modules for the TFR loader are missing: sudo apt-get install ${missing[*]}"
 fi
 
 # The secrets, read as NAME=value lines rather than run as shell code; a value
@@ -118,7 +108,7 @@ install_file() {
 }
 
 step "Writing the settings in $DIR"
-mkdir -p "$DIR"/{postgres/initdb.d,nms-client/logs,flightintel-api,tdes-client/logs,swag/dns-conf,swag/nginx/proxy-confs,swag/www/data}
+mkdir -p "$DIR"/{postgres/initdb.d,nms-client/logs,tfr-client/logs,flightintel-api,tdes-client/logs,swag/dns-conf,swag/nginx/proxy-confs,swag/www/data}
 install_file "$HERE/docker-compose.yml" docker-compose.yml
 if [ ! -e "$DIR/.env" ] || $FORCE; then
     {
@@ -135,6 +125,7 @@ fi
 render postgres/postgres.env postgres/postgres.env 600
 install_file "$HERE/templates/postgres/initdb.d/init-user-db.sh" postgres/initdb.d/init-user-db.sh 755
 render nms.env nms-client/nms.env 600
+render tfr.env tfr-client/tfr.env 600
 render flightintel-api/default.json flightintel-api/default.json 600
 render tdes-client/tdesClient.conf tdes-client/tdesClient.conf 600
 install_file "$HERE/templates/tdes-client/log4j.properties" tdes-client/log4j.properties
@@ -147,7 +138,7 @@ if $RENDER_ONLY; then
 fi
 
 # Who reads what inside the containers: nms-client and the D-ATIS client run as
-# nobody, the API as node (1000), SWAG as PUID. Only files and log folders
+# nobody, the API as node (1000), SWAG and tfr-client as PUID, this user. Only files and log folders
 # change hands, so this user can still rewrite the settings. Done in a root
 # container, as this user can't give files away.
 step "Setting owners for the containers"
@@ -186,20 +177,16 @@ docker compose ps --format '{{.Name}}\t{{.Status}}'
 
 # --- TFRs --------------------------------------------------------------------
 
-step "Installing the TFR loader"
-TFR_DIR=$(dirname "$DIR")/tfr
-mkdir -p "$TFR_DIR" "$(dirname "$DIR")/logs"
-curl -fsSL "$TFR_SCRIPT_URL" -o "$TFR_DIR/load_tfr.pl.new"
-chmod 755 "$TFR_DIR/load_tfr.pl.new"
-mv "$TFR_DIR/load_tfr.pl.new" "$TFR_DIR/load_tfr.pl"
-TFR_JOB="*/5 * * * * $TFR_DIR/load_tfr.pl $DIR/swag/www/data > $(dirname "$DIR")/logs/load_tfr.log 2>&1"
+# tfr-client replaces load_tfr.pl, which cron ran: take its job away, so the
+# two don't both write tfr_list.xml. The script is left where it is.
+step "Retiring the old TFR loader"
 if crontab -l 2>/dev/null | grep -q 'load_tfr\.pl'; then
-    echo "a cron job for load_tfr.pl exists; kept"
+    # grep finds nothing if it was the only job, which isn't an error here
+    { crontab -l | grep -v 'load_tfr\.pl' || true; } | crontab -
+    echo "removed the cron job for load_tfr.pl"
 else
-    { crontab -l 2>/dev/null; echo "$TFR_JOB"; } | crontab -
-    echo "cron job added: every 5 minutes"
+    echo "no cron job for load_tfr.pl"
 fi
-"$TFR_DIR/load_tfr.pl" "$DIR/swag/www/data" | tail -1
 
 # --- Checks ------------------------------------------------------------------
 
@@ -210,6 +197,14 @@ for _ in $(seq 90); do
     sleep 5
 done
 echo "${line:-no sync logged yet; see: docker logs nms}"
+
+step "Waiting for tfr-client's first load"
+for _ in $(seq 60); do
+    line=$(docker logs --since 10m tfr 2>&1 | grep -E 'Loaded [0-9]+ TFRs|ERROR' | tail -1 || true)
+    [ -n "$line" ] && break
+    sleep 5
+done
+echo "${line:-no load logged yet; see: docker logs tfr}"
 
 step "Checking the API through SWAG"
 url="https://api.$FLIGHTINTEL_DOMAIN/notams/TTN"

@@ -47,6 +47,26 @@ services:
     networks:
       - flightintel-net
 
+  # The TFRs: tfr_list.xml into SWAG's web folder, for the app, and the tfrs
+  # table, for the API. As the server's user, who owns that folder.
+  tfr:
+    image: pr0t0n/tfr-client-flightintel
+    container_name: tfr
+    restart: always
+    user: "${PUID:-1000}:${PGID:-1000}"
+    env_file: ./tfr-client/tfr.env
+    volumes:
+      - ./swag/www/data:/app/data
+      - ./tfr-client/logs:/app/logs
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+    depends_on:
+      - postgres
+    networks:
+      - flightintel-net
+
   atis:
     image: pr0t0n/tdes-client-flightintel
     container_name: atis
