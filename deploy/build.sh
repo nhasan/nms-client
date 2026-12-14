@@ -7,11 +7,12 @@
 #
 #   build.sh [--push] [--skip-tests] [--workdir DIR] [component ...]
 #
-# Components: nms-client, flightintel-api, tdes-client; all when none is
+# Components: nms-client, tfr-client, flightintel-api, tdes-client; all when none is
 # given. Each is cloned into, or updated in, DIR (default ~/sw/build), at its
 # default branch, and tagged with its version and latest:
 #
 #   pr0t0n/nms-client-flightintel   the version in build.gradle.kts
+#   pr0t0n/tfr-client-flightintel   the version in build.gradle.kts
 #   pr0t0n/flightintel-api          the version in package.json
 #   pr0t0n/tdes-client-flightintel  the version in pom.xml
 #
@@ -33,12 +34,12 @@ while [ $# -gt 0 ]; do
         --skip-tests) SKIP_TESTS=true ;;
         --workdir) WORKDIR=$2; shift ;;
         -h|--help) usage ;;
-        nms-client|flightintel-api|tdes-client) COMPONENTS+=("$1") ;;
+        nms-client|tfr-client|flightintel-api|tdes-client) COMPONENTS+=("$1") ;;
         *) echo "Unknown argument: $1" >&2; usage 2 ;;
     esac
     shift
 done
-[ ${#COMPONENTS[@]} -eq 0 ] && COMPONENTS=(nms-client flightintel-api tdes-client)
+[ ${#COMPONENTS[@]} -eq 0 ] && COMPONENTS=(nms-client tfr-client flightintel-api tdes-client)
 
 for tool in git docker; do
     command -v "$tool" >/dev/null || { echo "$tool is needed" >&2; exit 1; }
@@ -69,9 +70,13 @@ publish() {
     echo "built $image:$version and :latest$($PUSH && echo ', pushed')"
 }
 
-build_nms_client() {
-    local dir=$WORKDIR/nms-client image=$PREFIX/nms-client-flightintel version tasks
-    checkout nms-client nhasan/nms-client
+build_nms_client() { build_gradle nms-client; }
+build_tfr_client() { build_gradle tfr-client; }
+
+# A Kotlin service: nms-client or tfr-client, alike to build
+build_gradle() {
+    local name=$1 dir=$WORKDIR/$1 image=$PREFIX/$1-flightintel version tasks
+    checkout "$name" "nhasan/$name"
     version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$dir/build.gradle.kts")
     tasks="test installDist"
     $SKIP_TESTS && tasks="installDist"
