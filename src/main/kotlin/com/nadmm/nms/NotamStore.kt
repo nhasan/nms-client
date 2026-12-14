@@ -177,8 +177,9 @@ class NotamStore(private val connect: () -> Connection) {
      * `xovernotamid` and `xovernotamaccountability`, each naming the other, as
      * the full load gives them; FlightIntel-api then shows the pair once. Change
      * polls don't give the link, so this makes it: a DOM and an INTL NOTAM at
-     * the same location, with the same text and the same start and end, and
-     * neither linked yet. Only when each has exactly one such match, so NOTAMs
+     * the same location, with the same text, or the INTL one's led by the
+     * location (as NMS writes many: ANC NAV ILS RWY 07R CAT II NA), the same
+     * start and end, and neither linked yet. Only when each has exactly one such match, so NOTAMs
      * that merely look alike are never paired. NOTAMs from the full load are
      * linked already, or have no twin.
      */
@@ -348,7 +349,8 @@ class NotamStore(private val connect: () -> Connection) {
                 FROM candidates d JOIN candidates i
                   ON d.classification = 'DOM' AND i.classification = 'INTL'
                  AND d.locationdesignator = i.locationdesignator
-                 AND d.notamtext = i.notamtext
+                 -- The same text, or the ICAO twin's led by the location: ANC NAV ILS RWY 07R CAT II NA
+                 AND (d.notamtext = i.notamtext OR i.notamtext = d.locationdesignator || ' ' || d.notamtext)
                  AND d.validfromtimestamp IS NOT DISTINCT FROM i.validfromtimestamp
                  AND d.validtotimestamp IS NOT DISTINCT FROM i.validtotimestamp
             ),
