@@ -122,9 +122,15 @@ class NotamStore(private val connect: () -> Connection) {
             if (count == 0 || count < held / 2) {
                 throw IllegalStateException("Full load has $count NOTAMs against $held held; keeping those held")
             }
+            val staged = System.nanoTime()
             val kept: Int
             val fromTwins: Int
             conn.createStatement().use { st ->
+                // A temp table is never analyzed by itself: without its row
+                // counts the planner takes it for nearly empty and joins it to
+                // itself by comparing every row with every other, which took a
+                // 75,000-NOTAM load 12 minutes where it now takes a second.
+                st.execute("ANALYZE notams_load")
                 kept = st.executeUpdate(KEEP_DETAILS)
                 fromTwins = st.executeUpdate(copyTwinQLinesSql("notams_load"))
                 st.execute("DELETE FROM notams")
@@ -133,8 +139,8 @@ class NotamStore(private val connect: () -> Connection) {
             saveState(conn, "last_full_load", startedAt)
             saveState(conn, "last_poll", startedAt)
             conn.commit()
-            log.info("Full load replaced {} NOTAMs with {}; {} kept details stored before, {} took their ICAO twin's Q-line",
-                held, count, kept, fromTwins)
+            log.info("Full load replaced {} NOTAMs with {}; {} kept details stored before, {} took their ICAO twin's Q-line; " +
+                "merged in {} s", held, count, kept, fromTwins, "%.1f".format((System.nanoTime() - staged) / 1e9))
             count
         } catch (e: Exception) {
             conn.rollback()
